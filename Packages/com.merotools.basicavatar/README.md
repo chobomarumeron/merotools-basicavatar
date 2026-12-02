@@ -33,3 +33,9 @@ Unity 2022.3 LTS 対応。
 ## ライセンス
 
 MIT
+
+## 1.1.0-beta.1
+
+BasicAvatar の「テクスチャ圧縮」から Texture Budget (LAC) を追加できます。目標メモリと保護テクスチャはコンポーネントの Inspector で設定します。
+
+VCC のプレリリース表示を有効にして選択してください。依存パッケージが一覧にない場合は、NDMF と Limitex Avatar Compressor の VPM リポジトリを追加してください。Texture Budget を Assets に先行導入していたプロジェクトでは、重複コンパイルを避けるため既存のスクリプト一式を Assets の外に移してから更新してください。

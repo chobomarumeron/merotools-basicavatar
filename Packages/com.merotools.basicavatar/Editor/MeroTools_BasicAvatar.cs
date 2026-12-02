@@ -123,7 +123,7 @@ namespace MeroTools
                         if (t == null) return false;
                         return root.GetComponents(t).Any(c => HasFixWD(c));
                     }
-                case StepLAC: { var t = FindLacType(); return t != null && root.GetComponent(t) != null; }
+                case StepLAC: { var t = FindTextureBudgetType() ?? FindLacType(); return t != null && root.GetComponent(t) is Behaviour compressor && compressor.enabled; }
                 case StepFloor: return FindFloor(root) != null;
             }
             return false;
@@ -200,9 +200,11 @@ namespace MeroTools
                 }
                 if (enabled[StepLAC])
                 {
-                    var lt = FindLacType();
-                    var c = lt != null ? root.GetComponent(lt) : null;
-                    if (c != null) { Undo.DestroyObjectImmediate(c); log.Add("✔ LAC TextureCompressor 削除"); }
+                    var budgetType = FindTextureBudgetType();
+                    var lacType = FindLacType();
+                    var c = budgetType != null ? root.GetComponent(budgetType) : null;
+                    if (!c && lacType != null) c = root.GetComponent(lacType);
+                    if (c != null) { Undo.DestroyObjectImmediate(c); log.Add("✔ テクスチャ圧縮コンポーネントを削除"); }
                 }
                 if (enabled[StepVRCFury])
                 {
@@ -653,10 +655,37 @@ namespace MeroTools
                  (x.Assembly.GetName().Name ?? "").ToLowerInvariant().Contains("compressor")));
         }
 
+        private static Type FindTextureBudgetType() =>
+            FindType("MeroTools.TextureBudget.AvatarTextureBudget");
+
         private static void StepApplyLAC(GameObject root, List<string> log)
         {
             var type = FindLacType();
             if (type == null) { log.Add("⚠ LAC 未導入: TextureCompressor をスキップ"); return; }
+
+            var budgetType = FindTextureBudgetType();
+            if (budgetType != null)
+            {
+                var budget = root.GetComponent(budgetType) as Behaviour;
+                if (!budget)
+                    budget = Undo.AddComponent(root, budgetType) as Behaviour;
+                if (!budget)
+                {
+                    log.Add("⚠ Texture Budget を追加できませんでした");
+                    return;
+                }
+                if (!budget.enabled)
+                {
+                    Undo.RecordObject(budget, "Enable Texture Budget");
+                    budget.enabled = true;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(budget);
+                }
+                var oldCompressor = root.GetComponent(type);
+                if (oldCompressor)
+                    Undo.DestroyObjectImmediate(oldCompressor);
+                log.Add("✔ Texture Budget (LAC) を適用");
+                return;
+            }
 
             var comp = root.GetComponent(type);
             if (comp == null) comp = Undo.AddComponent(root, type);
@@ -791,7 +820,7 @@ namespace MeroTools
             "MA MeshSettings (ルート + 配下すべて同期)",
             "AAO Trace And Optimize",
             "VRCFury Fix Write Defaults (Auto)",
-            "LAC TextureCompressor (High Quality)",
+            "テクスチャ圧縮",
             "MA Floor Adjuster",
         };
 
@@ -801,7 +830,7 @@ namespace MeroTools
             "Anchor Override / Bounds を Set → Anchor Object",
             "ルートに TraceAndOptimize",
             "具象 VF.Model.VRCFury + FixWriteDefaults",
-            "ルートに TextureCompressor + 高品質プリセット",
+            "Texture Budget を優先。未導入の場合は LAC High Quality を追加",
             "FloorAdjuster オブジェクト + コンポーネント",
         };
 

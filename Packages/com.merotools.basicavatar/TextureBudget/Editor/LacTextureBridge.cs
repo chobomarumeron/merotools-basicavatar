@@ -49,7 +49,9 @@ namespace MeroTools.TextureBudget
             FindType(RuntimeNamespace + "editor.texture." + name, "dev.limitex.avatar-compressor.editor");
 
         private readonly MethodInfo category = EditorTextureType("TexturePropertyDefinitions").GetMethod("GetCategory");
+        private readonly MethodInfo knownProperty = EditorTextureType("TexturePropertyDefinitions").GetMethod("IsKnownTextureProperty");
         internal bool IsNormalSlot(string slot) => category.Invoke(null, new object[] { slot }).ToString() == "Normal";
+        internal bool IsKnownSlot(string slot) => knownProperty != null && (bool)knownProperty.Invoke(null, new object[] { slot });
 
         internal Dictionary<Texture2D, float> AnalyzeComplexity(IEnumerable<Texture2D> textures)
         {

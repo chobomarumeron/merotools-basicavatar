@@ -48,6 +48,9 @@ namespace MeroTools.TextureBudget
             internal int MinimumDivisor = 1;
             internal bool MainColor;
             internal bool CapOnly;
+            internal bool HasManualSize;
+            internal bool IsNormal;
+            internal bool IsNameProtected;
             internal string Usage;
             internal long Bytes;
             internal long PlannedBytes;
@@ -92,6 +95,8 @@ namespace MeroTools.TextureBudget
                 {
                     first.CapOnly = group.Any(e => e.CapOnly);
                     first.MainColor = group.Any(e => e.MainColor);
+                    first.IsNormal = group.Any(e => e.IsNormal);
+                    first.IsNameProtected = group.Any(e => e.IsNameProtected);
                     if (first.CapOnly && string.IsNullOrEmpty(first.ProtectionReason))
                         first.ProtectionReason = group.Select(e => e.ProtectionReason).FirstOrDefault(r => !string.IsNullOrEmpty(r));
                 }
@@ -141,6 +146,7 @@ namespace MeroTools.TextureBudget
                 if (hasManualSize)
                 {
                     maxAllowed = manualMax;
+                    entry.HasManualSize = true;
                     entry.CapOnly = true;
                     entry.ProtectionReason = $"指定解像度({manualMax})";
                 }
@@ -164,37 +170,54 @@ namespace MeroTools.TextureBudget
             var candidates = eligible.Where(entry => !entry.CapOnly).ToArray();
             plan.EligibleCount = candidates.Length;
 
-            if (candidates.Length == 0)
-                return plan;
-            var scores = lac.AnalyzeComplexity(candidates.Select(entry => (Texture2D)entry.Texture));
-            var colorDivisor = lac.CreateDivisorCalculator(0.23f, 0.06f, 4);
-            var supportingDivisor = lac.CreateDivisorCalculator(0.30f, 0.10f, 4);
-            foreach (var entry in candidates)
+            if (candidates.Length > 0)
             {
-                if (!scores.TryGetValue((Texture2D)entry.Texture, out float score) || float.IsNaN(score) || float.IsInfinity(score))
-                    continue;
+                var scores = lac.AnalyzeComplexity(candidates.Select(entry => (Texture2D)entry.Texture));
+                var colorDivisor = lac.CreateDivisorCalculator(0.23f, 0.06f, 4);
+                var supportingDivisor = lac.CreateDivisorCalculator(0.30f, 0.10f, 4);
+                foreach (var entry in candidates)
+                {
+                    if (!scores.TryGetValue((Texture2D)entry.Texture, out float score) || float.IsNaN(score) || float.IsInfinity(score))
+                        continue;
 
-                entry.Analyzed = true;
-                entry.Complexity = Mathf.Clamp01(score);
-                int maxDivisor = entry.MainColor
-                    ? colorDivisor(entry.Complexity)
-                    : supportingDivisor(entry.Complexity);
-                int shortestSide = Mathf.Min(entry.Texture.width, entry.Texture.height);
-                while (maxDivisor > 1 && shortestSide / maxDivisor < (entry.MainColor ? 512 : 256))
-                    maxDivisor /= 2;
-                entry.MaxDivisor = maxDivisor;
-                // Only spend additional resolution if the quality-first plan misses the budget.
-                int floor = entry.MainColor
-                    ? (entry.Complexity >= 0.30f ? 2048 : entry.Complexity >= 0.15f ? 1024 : 512)
-                    : (entry.Complexity >= 0.30f ? 512 : 128);
-                entry.BudgetDivisor = maxDivisor;
-                while (entry.BudgetDivisor < 8 && shortestSide / (entry.BudgetDivisor * 2) >= floor)
-                    entry.BudgetDivisor *= 2;
-
+                    entry.Analyzed = true;
+                    entry.Complexity = Mathf.Clamp01(score);
+                    int maxDivisor = entry.MainColor
+                        ? colorDivisor(entry.Complexity)
+                        : supportingDivisor(entry.Complexity);
+                    int shortestSide = Mathf.Min(entry.Texture.width, entry.Texture.height);
+                    while (maxDivisor > 1 && shortestSide / maxDivisor < (entry.MainColor ? 512 : 256))
+                        maxDivisor /= 2;
+                    entry.MaxDivisor = maxDivisor;
+                    // Only spend additional resolution if the quality-first plan misses the budget.
+                    int floor = entry.MainColor
+                        ? (entry.Complexity >= 0.30f ? 2048 : entry.Complexity >= 0.15f ? 1024 : 512)
+                        : (entry.Complexity >= 0.30f ? 512 : 128);
+                    entry.BudgetDivisor = maxDivisor;
+                    while (entry.BudgetDivisor < 8 && shortestSide / (entry.BudgetDivisor * 2) >= floor)
+                        entry.BudgetDivisor *= 2;
+                }
+                plan.Allocate(candidates, false);
+                if (plan.EstimatedBytes > plan.TargetBytes)
+                    plan.Allocate(candidates, true);
+                if (plan.EstimatedBytes > plan.TargetBytes)
+                {
+                    // Stage 3: Relax resolution floors on normal candidates before touching auto-protected textures.
+                    plan.AllocateToTarget(candidates.Where(e => !e.MainColor).ToArray(), new[] { 256, 128 });
+                    plan.AllocateToTarget(candidates.Where(e => e.MainColor).ToArray(), new[] { 1024, 512, 256 });
+                }
             }
-            plan.Allocate(candidates, false);
             if (plan.EstimatedBytes > plan.TargetBytes)
-                plan.Allocate(candidates, true);
+            {
+                // Stage 4: Gradually relax auto-protection (normals -> protected normals -> face/hair/body)
+                // while strictly keeping manually protected textures and manual size overrides untouched.
+                var autoCap = eligible.Where(e => e.CapOnly && !e.HasManualSize).ToArray();
+                plan.AllocateToTarget(autoCap.Where(e => e.IsNormal && !e.IsNameProtected).ToArray(), new[] { 1024, 512, 256 });
+                plan.AllocateToTarget(autoCap.Where(e => e.IsNormal && e.IsNameProtected).ToArray(), new[] { 1024, 512 });
+                plan.AllocateToTarget(autoCap.Where(e => !e.IsNormal).ToArray(), new[] { 1024, 512 });
+                if (plan.EstimatedBytes > plan.TargetBytes)
+                    plan.AllocateToTarget(autoCap, new[] { 256 });
+            }
             plan.RestoreDetail();
             return plan;
         }
@@ -247,6 +270,64 @@ namespace MeroTools.TextureBudget
             }
         }
 
+        // Gradually halve textures down to each resolution floor until EstimatedBytes <= TargetBytes.
+        private void AllocateToTarget(Entry[] pool, int[] resolutionFloors)
+        {
+            if (pool.Length == 0 || EstimatedBytes <= TargetBytes)
+                return;
+
+            foreach (int floor in resolutionFloors)
+            {
+                while (EstimatedBytes > TargetBytes)
+                {
+                    long needed = EstimatedBytes - TargetBytes;
+                    Entry bestEntry = null;
+                    int bestDivisor = 0;
+                    long bestBytes = 0;
+                    long bestScore = long.MaxValue;
+
+                    foreach (var entry in pool)
+                    {
+                        int currentDivisor = Changes.TryGetValue(entry, out int d) ? d : 1;
+                        int nextDivisor = currentDivisor * 2;
+                        if (nextDivisor > 16)
+                            continue;
+                        int shortestSide = Mathf.Min(entry.Texture.width, entry.Texture.height);
+                        if (shortestSide / nextDivisor < floor)
+                            continue;
+
+                        long nextBytes = EstimatedOutput(entry, nextDivisor);
+                        long saving = entry.PlannedBytes - nextBytes;
+                        if (saving <= 0)
+                            continue;
+
+                        // Prefer the texture whose saving gets closest to the remaining overshoot,
+                        // breaking ties toward lower complexity so detailed textures stay sharper.
+                        long overshootPenalty = Math.Abs(needed - saving);
+                        long complexityBias = (long)(entry.Complexity * 256 * 1024);
+                        long score = overshootPenalty + complexityBias;
+                        if (score < bestScore)
+                        {
+                            bestScore = score;
+                            bestEntry = entry;
+                            bestDivisor = nextDivisor;
+                            bestBytes = nextBytes;
+                        }
+                    }
+
+                    if (bestEntry == null)
+                        break;
+
+                    EstimatedBytes -= bestEntry.PlannedBytes - bestBytes;
+                    bestEntry.PlannedBytes = bestBytes;
+                    Changes[bestEntry] = bestDivisor;
+                }
+
+                if (EstimatedBytes <= TargetBytes)
+                    break;
+            }
+        }
+
         // A discrete resize can free more than required. Spend the remainder on detail
         // without undoing the mandatory 2048 cap or re-encoding an unchanged original.
         private void RestoreDetail()
@@ -254,8 +335,10 @@ namespace MeroTools.TextureBudget
             if (EstimatedBytes >= TargetBytes)
                 return;
 
-            var ranked = Changes.Keys.Where(entry => entry.Analyzed)
-                .OrderByDescending(entry => entry.MainColor)
+            var ranked = Changes.Keys.Where(entry => !entry.HasManualSize)
+                .OrderByDescending(entry => entry.IsNameProtected)
+                .ThenByDescending(entry => entry.MainColor)
+                .ThenByDescending(entry => entry.IsNormal)
                 .ThenByDescending(entry => entry.Complexity)
                 .ThenBy(entry => entry.Guid, StringComparer.Ordinal).ToArray();
             foreach (var entry in ranked)
@@ -350,6 +433,8 @@ namespace MeroTools.TextureBudget
                     Guid = string.IsNullOrEmpty(path) ? "" : AssetDatabase.AssetPathToGUID(path),
                     IsRuntimeGenerated = isRuntime,
                     Protected = isProtected,
+                    IsNormal = isNormalImporter,
+                    IsNameProtected = isNameProtected,
                     CapOnly = isNameProtected || isNormalImporter,
                     ProtectionReason = reason,
                     Bytes = TextureBytes(texture)
@@ -364,9 +449,10 @@ namespace MeroTools.TextureBudget
                 if (!material || !material.shader)
                     return;
 
-                bool lilToon = material.shader.name.IndexOf("lilToon", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool protectedUse = protectBinding || IsProtectedName(material.name)
-                    || (source is Renderer renderer && IsProtectedName(renderer.name));
+                bool rendererProtected = source is Renderer renderer
+                    && (renderer.sharedMaterials == null || renderer.sharedMaterials.Length <= 1)
+                    && IsProtectedName(renderer.name);
+                bool protectedUse = protectBinding || IsProtectedName(material.name) || rendererProtected;
                 foreach (string slot in material.GetTexturePropertyNames())
                 {
                     var texture = material.GetTexture(slot);
@@ -382,9 +468,11 @@ namespace MeroTools.TextureBudget
                         entry.ProtectionReason = "ノーマルマップ保護";
                     if (protectedUse && color && string.IsNullOrEmpty(entry.ProtectionReason))
                         entry.ProtectionReason = "名前保護";
+                    entry.IsNormal |= normal;
+                    entry.IsNameProtected |= (protectedUse && color);
                     entry.CapOnly |= normal || (protectedUse && color);
-                    bool unsupportedSlot = (!normal && !color && !SupportingSlots.Contains(slot))
-                        || (!normal && !lilToon && !(slot == "_MainTex" || slot == "_BaseMap" || slot == "_BaseColorMap"));
+                    bool knownSlot = normal || color || SupportingSlots.Contains(slot) || lac.IsKnownSlot(slot);
+                    bool unsupportedSlot = !knownSlot;
                     if (unsupportedSlot)
                     {
                         entry.Protected = true;

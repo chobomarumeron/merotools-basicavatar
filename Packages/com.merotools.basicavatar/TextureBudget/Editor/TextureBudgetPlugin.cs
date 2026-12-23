@@ -71,10 +71,25 @@ namespace MeroTools.TextureBudget
             report.BeforeMb = before;
             report.AfterMb = after;
             int targetMb = budget.TargetMegabytes;
-            Object.DestroyImmediate(budget);
 
-            if (after > targetMb)
-                Debug.LogWarning($"[Texture Budget] 目標 {targetMb} MB / SDK 計測 {before:0.00} → {after:0.00} MB（圧縮対象 {report.PlannedCount} 枚）", root);
+            if (after > targetMb + 5)
+            {
+                var remaining = TextureBudgetPlan.CollectTextures(budget, root, lac, context,
+                    context.Extension<AnimatorServicesContext>().AnimationIndex.GetPPtrReferencedObjectsWithBinding);
+                string top = string.Join(" / ", remaining.OrderByDescending(entry => entry.Bytes).Take(5)
+                    .Select(entry =>
+                    {
+                        string tag = string.IsNullOrEmpty(entry.ProtectionReason) ? "" : $"[{entry.ProtectionReason}]";
+                        return $"{entry.Texture.name}({entry.Texture.width}x{entry.Texture.height},{TextureBudgetPlan.Mb(entry.Bytes)}MB{tag})";
+                    }));
+                Debug.LogWarning($"[Texture Budget] 目標 {targetMb} MB / SDK 計測 {before:0.00} → {after:0.00} MB（圧縮対象 {report.PlannedCount} 枚）残存上位: {top}", root);
+            }
+            else
+            {
+                Debug.Log($"[Texture Budget] 目標 {targetMb} MB / SDK 計測 {before:0.00} → {after:0.00} MB（圧縮対象 {report.PlannedCount} 枚）", root);
+            }
+
+            Object.DestroyImmediate(budget);
         }
     }
 

@@ -219,12 +219,17 @@ namespace MeroTools.ProjectManager
         {
             var root=EnsureActiveAvatarPicker();
 
-            finishSubTab=Mathf.Clamp(finishSubTab,0,2);
+            finishSubTab=Mathf.Clamp(finishSubTab,0,3);
             using(new EditorGUILayout.HorizontalScope())
             {
                 if(TileColored("セットアップ",CompactHeight,nav,Pink,false,finishSubTab==0))finishSubTab=0;
                 if(TileColored("マテリアル",CompactHeight,nav,Purple,false,finishSubTab==1))finishSubTab=1;
                 if(TileColored("揺れもの",CompactHeight,nav,Emerald,false,finishSubTab==2))finishSubTab=2;
+            }
+            GUILayout.Space(3);
+            using(new EditorGUILayout.HorizontalScope())
+            {
+                if(TileColored("メッシュ削除",CompactHeight,nav,Danger,false,finishSubTab==3))finishSubTab=3;
             }
             Space();
 
@@ -236,7 +241,8 @@ namespace MeroTools.ProjectManager
 
             if(finishSubTab==0) FinishBasicSubTab(root);
             else if(finishSubTab==1) FinishMaterialSubTab(root);
-            else FinishPhysBoneSubTab(root);
+            else if(finishSubTab==2) FinishPhysBoneSubTab(root);
+            else FinishMeshDeleteSubTab(root);
         }
 
         // ==================== 1. セットアップ ====================

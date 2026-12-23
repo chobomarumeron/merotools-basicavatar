@@ -4,7 +4,10 @@
   "includePlatforms": [
     "Editor"
   ],
-  "references": [],
+  "references": [
+    "MeroTools.MeshDeleter",
+    "MeroTools.MeshDeleter.Editor"
+  ],
   "allowUnsafeCode": false,
   "overrideReferences": true,
   "precompiledReferences": [],

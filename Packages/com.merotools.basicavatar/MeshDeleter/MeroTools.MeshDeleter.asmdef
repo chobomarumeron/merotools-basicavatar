@@ -1,0 +1,11 @@
+{
+  "name": "MeroTools.MeshDeleter",
+  "rootNamespace": "MeroTools.MeshDeleter",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true
+}

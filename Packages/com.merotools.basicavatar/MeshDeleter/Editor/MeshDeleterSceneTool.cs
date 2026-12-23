@@ -34,12 +34,57 @@ namespace MeroTools.MeshDeleter
         private static Material _overlayMaterial;
         private static bool _hooked;
 
+        static MeshDeleterSceneTool()
+        {
+            AssemblyReloadEvents.beforeAssemblyReload += CleanupAllResources;
+        }
+
         public static bool IsEditing(MeroMeshDeleter target) => target && ActiveTarget == target;
+
+        public static bool CanEditSceneObject(GameObject go, out string reason)
+        {
+            if (!go)
+            {
+                reason = "対象オブジェクトが見つかりません。";
+                return false;
+            }
+            if (EditorUtility.IsPersistent(go))
+            {
+                reason = "Project内のPrefab/FBXアセットは直接編集できません。Scene上のオブジェクトを選んでください。";
+                return false;
+            }
+            if (UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage() != null)
+            {
+                reason = "Prefab編集モード（Prefab Stage）中は元Prefab保護のため操作できません。Sceneへ戻ってから実行してください。";
+                return false;
+            }
+            if (!go.scene.IsValid() || !go.scene.isLoaded || UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(go.scene))
+            {
+                reason = "有効なScene上のオブジェクトのみ編集できます。";
+                return false;
+            }
+            if (EditorApplication.isPlayingOrWillChangePlaymode || BuildPipeline.isBuildingPlayer)
+            {
+                reason = "Play Mode中またはビルド中は編集できません。";
+                return false;
+            }
+            reason = "";
+            return true;
+        }
 
         public static void StartEditing(MeroMeshDeleter target, Transform symmetryRoot = null)
         {
-            if (!target)
+            if (!target || !CanEditSceneObject(target.gameObject, out _))
             {
+                StopEditing();
+                return;
+            }
+
+            // CR-02: Validate topology before starting Scene editing.
+            var mesh = MeshDeleterCore.GetSourceMesh(target.gameObject);
+            if (!MeshDeleterCore.ValidateTopology(target, mesh, out string reason))
+            {
+                Debug.LogWarning($"[MeroTools MeshDeleter] 編集開始不可: {reason}", target.gameObject);
                 StopEditing();
                 return;
             }
@@ -74,20 +119,75 @@ namespace MeroTools.MeshDeleter
             _hoverTris.Clear();
             _hasHover = false;
             Unhook();
+            DestroyOverlayMaterial();
             SceneView.RepaintAll();
             StateChanged?.Invoke();
         }
 
+        private static void CleanupAllResources()
+        {
+            StopEditing();
+            DestroyOverlayMaterial();
+        }
+
+        private static void DestroyOverlayMaterial()
+        {
+            if (_overlayMaterial)
+            {
+                UnityEngine.Object.DestroyImmediate(_overlayMaterial);
+                _overlayMaterial = null;
+            }
+        }
+
         public static void ClearAllDeleted(MeroMeshDeleter target)
         {
-            if (!target || target.DeletedCount == 0) return;
+            if (!target || !CanEditSceneObject(target.gameObject, out _)) return;
+            var mesh = MeshDeleterCore.GetSourceMesh(target.gameObject);
             Undo.RecordObject(target, "メッシュ削除をすべて復元");
             target.DeletedTriangles.Clear();
-            EditorUtility.SetDirty(target);
+            // CR-02: Refresh topology signature when clearing all deletions so future edits match current mesh.
+            if (mesh && MeshDeleterCore.CheckMeshSupported(mesh, out _))
+                MeshDeleterCore.CaptureTopologySignature(target, mesh);
+            RecordPrefabAndDirty(target);
             if (ActiveTarget == target)
+            {
+                _cache = null;
+                _worldVerts = null;
                 SyncDeletedSet();
+            }
             SceneView.RepaintAll();
             StateChanged?.Invoke();
+        }
+
+        public static bool RecreateForCurrentMesh(MeroMeshDeleter target)
+        {
+            if (!target || !CanEditSceneObject(target.gameObject, out _)) return false;
+            var mesh = MeshDeleterCore.GetSourceMesh(target.gameObject);
+            if (!mesh || !MeshDeleterCore.CheckMeshSupported(mesh, out _)) return false;
+
+            MeshDeleterCore.ClearTopologyHashCache();
+            Undo.RecordObject(target, "現在のメッシュで削除設定を再作成");
+            MeshDeleterCore.ResetForCurrentMesh(target, mesh);
+            RecordPrefabAndDirty(target);
+            if (ActiveTarget == target)
+            {
+                _cache = null;
+                _worldVerts = null;
+                _hoverTris.Clear();
+                _hasHover = false;
+                SyncDeletedSet();
+            }
+            SceneView.RepaintAll();
+            StateChanged?.Invoke();
+            return true;
+        }
+
+        private static void RecordPrefabAndDirty(MeroMeshDeleter target)
+        {
+            if (!target) return;
+            if (PrefabUtility.IsPartOfPrefabInstance(target))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(target);
+            EditorUtility.SetDirty(target);
         }
 
         private static void EnsureHooked()
@@ -146,10 +246,13 @@ namespace MeroTools.MeshDeleter
                 _cache = new MeshIslandCache(mesh);
                 _worldVerts = null;
             }
+            if (!_cache.IsSupported)
+                return false;
+
             double now = EditorApplication.timeSinceStartup;
-            if (_worldVerts == null || _worldVerts.Length != mesh.vertexCount || now - _lastBakeTime > 0.25)
+            if (_worldVerts == null || _worldVerts.Length != mesh.vertexCount || now - _lastBakeTime > 0.35)
             {
-                MeshDeleterCore.BakeWorldVertices(ActiveTarget.gameObject, out _worldVerts);
+                MeshDeleterCore.BakeWorldVertices(ActiveTarget.gameObject, ref _worldVerts);
                 _lastBakeTime = now;
             }
             return _worldVerts != null && _worldVerts.Length > 0;
@@ -157,20 +260,8 @@ namespace MeroTools.MeshDeleter
 
         private static void OnSceneGUI(SceneView sceneView)
         {
-            if (!ActiveTarget || !ActiveTarget.gameObject)
-            {
-                StopEditing();
-                return;
-            }
-
-            if (!EnsureCache())
-                return;
-
-            SyncDeletedSet();
             var ev = Event.current;
-            bool effectiveRestore = RestoreMode ^ ev.shift;
-
-            // Escape exits edit mode cleanly.
+            // W-05: Always allow Escape to exit edit mode even if target or mesh disappeared.
             if (ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
             {
                 ev.Use();
@@ -178,7 +269,28 @@ namespace MeroTools.MeshDeleter
                 return;
             }
 
-            DrawOverlayUI(sceneView, effectiveRestore);
+            if (!ActiveTarget || !ActiveTarget.gameObject)
+            {
+                StopEditing();
+                return;
+            }
+
+            if (!EnsureCache())
+            {
+                DrawMissingMeshOverlay("対象の Mesh が読み込めません（Esc または 終了 で解除）", allowRecreate: false);
+                return;
+            }
+
+            // CR-02: Detect mesh replacement or topology change during active editing.
+            if (!MeshDeleterCore.ValidateTopology(ActiveTarget, _cache.SourceMesh, out string topoErr))
+            {
+                DrawMissingMeshOverlay(topoErr, allowRecreate: true);
+                return;
+            }
+
+            SyncDeletedSet();
+            bool effectiveRestore = RestoreMode ^ ev.shift;
+            DrawOverlayUI(effectiveRestore);
 
             // Let Alt+drag (orbit), right-click (fly), middle-click (pan), and scroll pass through.
             bool cameraNav = ev.alt || ev.button == 1 || ev.button == 2;
@@ -215,27 +327,12 @@ namespace MeroTools.MeshDeleter
             _hasHover = false;
 
             var ray = HandleUtility.GUIPointToWorldRay(mousePos);
-            // In delete mode, ignore already-deleted triangles.
-            // In restore mode, only hit already-deleted triangles.
-            HashSet<int> skip = null;
-            if (!restore)
-            {
-                skip = _deletedSet;
-            }
-            else if (_deletedSet.Count == 0)
-            {
+            if (restore && _deletedSet.Count == 0)
                 return;
-            }
 
-            int hitTri;
-            if (!restore)
-            {
-                hitTri = MeshDeleterCore.RaycastTriangle(ray, _cache, _worldVerts, skip, out _hoverPoint);
-            }
-            else
-            {
-                hitTri = RaycastOnlyInSet(ray, _deletedSet, out _hoverPoint);
-            }
+            int hitTri = restore
+                ? RaycastOnlyInSet(ray, _deletedSet, out _hoverPoint)
+                : MeshDeleterCore.RaycastTriangle(ray, _cache, _worldVerts, _deletedSet, out _hoverPoint);
 
             if (hitTri < 0) return;
             _hasHover = true;
@@ -291,7 +388,7 @@ namespace MeroTools.MeshDeleter
                 if (t < 0 || t >= _cache.TotalTriangles) continue;
                 int ia = _cache.TriA[t], ib = _cache.TriB[t], ic = _cache.TriC[t];
                 if (ia >= vCount || ib >= vCount || ic >= vCount) continue;
-                if (IntersectRayTriangle(ray, _worldVerts[ia], _worldVerts[ib], _worldVerts[ic], out float dist))
+                if (MeshDeleterCore.IntersectRayTriangle(ray, _worldVerts[ia], _worldVerts[ib], _worldVerts[ic], out float dist))
                 {
                     if (dist < bestDist)
                     {
@@ -304,28 +401,6 @@ namespace MeroTools.MeshDeleter
             if (bestTri >= 0)
                 hitPoint = ray.origin + ray.direction * bestDist;
             return bestTri;
-        }
-
-        private static bool IntersectRayTriangle(Ray ray, Vector3 v0, Vector3 v1, Vector3 v2, out float t)
-        {
-            t = 0f;
-            const float eps = 1e-7f;
-            var e1 = v1 - v0;
-            var e2 = v2 - v0;
-            var p = Vector3.Cross(ray.direction, e2);
-            float det = Vector3.Dot(e1, p);
-            if (det > -eps && det < eps) return false;
-            float invDet = 1f / det;
-            var s = ray.origin - v0;
-            float u = Vector3.Dot(s, p) * invDet;
-            if (u < 0f || u > 1f) return false;
-            var q = Vector3.Cross(s, e1);
-            float v = Vector3.Dot(ray.direction, q) * invDet;
-            if (v < 0f || u + v > 1f) return false;
-            float dist = Vector3.Dot(e2, q) * invDet;
-            if (dist <= eps) return false;
-            t = dist;
-            return true;
         }
 
         private static void AddIslandTriangles(int islandId, bool restore)
@@ -343,6 +418,9 @@ namespace MeroTools.MeshDeleter
         private static void ApplyEdit(List<int> tris, bool restore)
         {
             Undo.RecordObject(ActiveTarget, restore ? "メッシュパーツを復元" : "メッシュパーツを削除");
+            if (!ActiveTarget.HasTopologySignature && _cache != null && _cache.SourceMesh)
+                MeshDeleterCore.CaptureTopologySignature(ActiveTarget, _cache.SourceMesh);
+
             if (restore)
             {
                 for (int i = 0; i < tris.Count; i++)
@@ -356,7 +434,7 @@ namespace MeroTools.MeshDeleter
 
             ActiveTarget.DeletedTriangles.Clear();
             ActiveTarget.DeletedTriangles.AddRange(_deletedSet.OrderBy(i => i));
-            EditorUtility.SetDirty(ActiveTarget);
+            RecordPrefabAndDirty(ActiveTarget);
             StateChanged?.Invoke();
         }
 
@@ -382,7 +460,6 @@ namespace MeroTools.MeshDeleter
 
             int vCount = _worldVerts.Length;
 
-            // In restore mode, show deleted triangles faintly in cyan so they can be clicked back.
             if (restore && _deletedSet.Count > 0)
             {
                 GL.Begin(GL.TRIANGLES);
@@ -399,7 +476,6 @@ namespace MeroTools.MeshDeleter
                 GL.End();
             }
 
-            // Highlight hovered triangles brightly.
             if (_hasHover && _hoverTris.Count > 0)
             {
                 GL.Begin(GL.TRIANGLES);
@@ -426,7 +502,26 @@ namespace MeroTools.MeshDeleter
             }
         }
 
-        private static void DrawOverlayUI(SceneView sceneView, bool effectiveRestore)
+        private static void DrawMissingMeshOverlay(string msg, bool allowRecreate)
+        {
+            Handles.BeginGUI();
+            var rect = new Rect(12, 12, 380, 68);
+            EditorGUI.DrawRect(rect, new Color(0.09f, 0.08f, 0.12f, 0.94f));
+            EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width, 3), new Color(0.96f, 0.65f, 0.18f));
+            GUILayout.BeginArea(new Rect(rect.x + 10, rect.y + 8, rect.width - 20, rect.height - 12));
+            GUILayout.Label("▲ " + msg, EditorStyles.whiteMiniLabel);
+            GUILayout.Space(4);
+            GUILayout.BeginHorizontal();
+            if (allowRecreate && ActiveTarget && GUILayout.Button("現在のメッシュで設定を再作成", GUILayout.Height(22)))
+                RecreateForCurrentMesh(ActiveTarget);
+            if (GUILayout.Button("編集終了", GUILayout.Width(80), GUILayout.Height(22)))
+                StopEditing();
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+            Handles.EndGUI();
+        }
+
+        private static void DrawOverlayUI(bool effectiveRestore)
         {
             Handles.BeginGUI();
             var rect = new Rect(12, 12, 340, 86);

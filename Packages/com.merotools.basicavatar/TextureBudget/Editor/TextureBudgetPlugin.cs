@@ -58,38 +58,54 @@ namespace MeroTools.TextureBudget
             report.PlannedCount = plan.Changes.Count;
             if (ProcessedTextureMeasurement.RequestsBreakdown(root))
             {
-                var remaining = TextureBudgetPlan.CollectTextures(budget, root, lac, context,
-                    context.Extension<AnimatorServicesContext>().AnimationIndex.GetPPtrReferencedObjectsWithBinding);
-                report.Largest = string.Join("\n", remaining.OrderByDescending(entry => entry.Bytes).Take(10)
-                    .Select(entry =>
-                    {
-                        string tag = string.IsNullOrEmpty(entry.ProtectionReason) ? "" : $" [{entry.ProtectionReason}]";
-                        return $"{entry.Texture.name}  {entry.Texture.width}×{entry.Texture.height}  {TextureBudgetPlan.Mb(entry.Bytes)} MB  {entry.Texture.graphicsFormat}{tag}\n  {entry.Usage}";
-                    }));
+                try
+                {
+                    var remaining = TextureBudgetPlan.CollectTextures(budget, root, lac, context,
+                        context.Extension<AnimatorServicesContext>().AnimationIndex.GetPPtrReferencedObjectsWithBinding);
+                    report.Largest = string.Join("\n", remaining.OrderByDescending(entry => entry.Bytes).Take(10)
+                        .Select(entry =>
+                        {
+                            string tag = string.IsNullOrEmpty(entry.ProtectionReason) ? "" : $" [{entry.ProtectionReason}]";
+                            return $"{entry.Texture.name}  {entry.Texture.width}×{entry.Texture.height}  {TextureBudgetPlan.Mb(entry.Bytes)} MB  {entry.Texture.graphicsFormat}{tag}\n  {entry.Usage}";
+                        }));
+                }
+                catch (System.Exception ex)
+                {
+                    Debug.LogWarning($"[Texture Budget] 内訳ログ生成をスキップしました: {ex.Message}", root);
+                }
             }
             SdkBuildTextureRecord.Track(root);
             report.BeforeMb = before;
             report.AfterMb = after;
             int targetMb = budget.TargetMegabytes;
 
-            if (after > targetMb + 5)
+            try
             {
-                var remaining = TextureBudgetPlan.CollectTextures(budget, root, lac, context,
-                    context.Extension<AnimatorServicesContext>().AnimationIndex.GetPPtrReferencedObjectsWithBinding);
-                string top = string.Join(" / ", remaining.OrderByDescending(entry => entry.Bytes).Take(5)
-                    .Select(entry =>
-                    {
-                        string tag = string.IsNullOrEmpty(entry.ProtectionReason) ? "" : $"[{entry.ProtectionReason}]";
-                        return $"{entry.Texture.name}({entry.Texture.width}x{entry.Texture.height},{TextureBudgetPlan.Mb(entry.Bytes)}MB{tag})";
-                    }));
-                Debug.LogWarning($"[Texture Budget] 目標 {targetMb} MB / SDK 計測 {before:0.00} → {after:0.00} MB（圧縮対象 {report.PlannedCount} 枚）残存上位: {top}", root);
+                if (after > targetMb + 5)
+                {
+                    var remaining = TextureBudgetPlan.CollectTextures(budget, root, lac, context,
+                        context.Extension<AnimatorServicesContext>().AnimationIndex.GetPPtrReferencedObjectsWithBinding);
+                    string top = string.Join(" / ", remaining.OrderByDescending(entry => entry.Bytes).Take(5)
+                        .Select(entry =>
+                        {
+                            string tag = string.IsNullOrEmpty(entry.ProtectionReason) ? "" : $"[{entry.ProtectionReason}]";
+                            return $"{entry.Texture.name}({entry.Texture.width}x{entry.Texture.height},{TextureBudgetPlan.Mb(entry.Bytes)}MB{tag})";
+                        }));
+                    Debug.LogWarning($"[Texture Budget] 目標 {targetMb} MB / SDK 計測 {before:0.00} → {after:0.00} MB（圧縮対象 {report.PlannedCount} 枚）残存上位: {top}", root);
+                }
+                else
+                {
+                    Debug.Log($"[Texture Budget] 目標 {targetMb} MB / SDK 計測 {before:0.00} → {after:0.00} MB（圧縮対象 {report.PlannedCount} 枚）", root);
+                }
             }
-            else
+            catch (System.Exception ex)
             {
-                Debug.Log($"[Texture Budget] 目標 {targetMb} MB / SDK 計測 {before:0.00} → {after:0.00} MB（圧縮対象 {report.PlannedCount} 枚）", root);
+                Debug.LogWarning($"[Texture Budget] 診断ログ生成をスキップしました: {ex.Message}", root);
             }
-
-            Object.DestroyImmediate(budget);
+            finally
+            {
+                if (budget) Object.DestroyImmediate(budget);
+            }
         }
     }
 

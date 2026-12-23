@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -35,11 +36,25 @@ namespace MeroTools.MeshDeleter
             foreach (var comp in components)
             {
                 if (!comp) continue;
-                if (comp.enabled && comp.DeletedCount > 0)
+                try
                 {
-                    ApplyToGameObject(comp.gameObject, comp.DeletedTriangles, compactVertices: true);
+                    if (comp.enabled && comp.DeletedCount > 0)
+                    {
+                        var srcMesh = MeshDeleterCore.GetSourceMesh(comp.gameObject);
+                        if (!MeshDeleterCore.ValidateTopology(comp, srcMesh, out string reason))
+                        {
+                            Debug.LogWarning($"[MeroTools MeshDeleter] {comp.gameObject.name}: {reason}", comp.gameObject);
+                        }
+                        else
+                        {
+                            ApplyToGameObject(comp.gameObject, comp.DeletedTriangles, compactVertices: true);
+                        }
+                    }
                 }
-                Object.DestroyImmediate(comp);
+                finally
+                {
+                    Object.DestroyImmediate(comp);
+                }
             }
         }
 
@@ -105,30 +120,41 @@ namespace MeroTools.MeshDeleter
         {
             var pair = proxyPairs.FirstOrDefault();
             var deleter = group.GetData<MeroMeshDeleter>();
+            // W-04: Never return null from Instantiate (NDMF 1.15.1 NodeController requires a valid node).
             if (!deleter || !pair.Item1 || !pair.Item2)
-                return Task.FromResult<IRenderFilterNode>(null);
+                return Task.FromResult<IRenderFilterNode>(MeshDeleterPreviewNode.Empty);
 
-            // Observe serialized changes on the component so clicks update the preview immediately.
             bool active = context.Observe(deleter, d => d && d.enabled && d.PreviewInScene);
             int[] deletedSnapshot = context.Observe(
                 deleter,
-                d => d && d.DeletedTriangles != null ? d.DeletedTriangles.ToArray() : System.Array.Empty<int>(),
+                d => d && d.DeletedTriangles != null ? d.DeletedTriangles.ToArray() : Array.Empty<int>(),
                 (a, b) => a.SequenceEqual(b)
             );
+            string hashSnapshot = context.Observe(deleter, d => d ? d.TopologyHash : "");
 
             Mesh generated = null;
             if (active && deletedSnapshot.Length > 0)
             {
                 var srcMesh = GetMesh(pair.Item2) ?? GetMesh(pair.Item1);
-                if (srcMesh)
+                if (srcMesh && MeshDeleterCore.ValidateTopology(deleter, srcMesh, out _))
                 {
-                    generated = MeshDeleterCore.BuildFilteredMesh(srcMesh, deletedSnapshot, compactVertices: false);
-                    if (generated)
-                        SetMesh(pair.Item2, generated);
+                    try
+                    {
+                        generated = MeshDeleterCore.BuildFilteredMesh(srcMesh, deletedSnapshot, compactVertices: false);
+                        if (generated)
+                            SetMesh(pair.Item2, generated);
+                    }
+                    catch
+                    {
+                        if (generated) Object.DestroyImmediate(generated);
+                        throw;
+                    }
                 }
             }
 
-            return Task.FromResult<IRenderFilterNode>(new MeshDeleterPreviewNode(generated));
+            return Task.FromResult<IRenderFilterNode>(
+                generated ? new MeshDeleterPreviewNode(generated) : MeshDeleterPreviewNode.Empty
+            );
         }
 
         private static Mesh GetMesh(Renderer r)
@@ -147,17 +173,23 @@ namespace MeroTools.MeshDeleter
 
     internal sealed class MeshDeleterPreviewNode : IRenderFilterNode
     {
-        private Mesh _generatedMesh;
-        public RenderAspects WhatChanged => RenderAspects.Mesh;
+        public static readonly MeshDeleterPreviewNode Empty = new MeshDeleterPreviewNode(null, isSharedEmpty: true);
 
-        public MeshDeleterPreviewNode(Mesh generatedMesh)
+        private Mesh _generatedMesh;
+        private readonly bool _isSharedEmpty;
+        private bool _disposed;
+
+        public RenderAspects WhatChanged => _generatedMesh ? RenderAspects.Mesh : 0;
+
+        public MeshDeleterPreviewNode(Mesh generatedMesh, bool isSharedEmpty = false)
         {
             _generatedMesh = generatedMesh;
+            _isSharedEmpty = isSharedEmpty;
         }
 
         public void OnFrame(Renderer original, Renderer proxy)
         {
-            if (!_generatedMesh || !proxy) return;
+            if (_disposed || !_generatedMesh || !proxy) return;
             if (proxy is SkinnedMeshRenderer smr)
                 smr.sharedMesh = _generatedMesh;
             else if (proxy.TryGetComponent<MeshFilter>(out var mf))
@@ -166,6 +198,8 @@ namespace MeroTools.MeshDeleter
 
         public void Dispose()
         {
+            if (_isSharedEmpty || _disposed) return;
+            _disposed = true;
             if (_generatedMesh)
             {
                 Object.DestroyImmediate(_generatedMesh);

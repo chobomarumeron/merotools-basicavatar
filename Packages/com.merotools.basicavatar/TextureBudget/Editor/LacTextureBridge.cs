@@ -200,18 +200,53 @@ namespace MeroTools.TextureBudget
             }
             if (replacements.Count == 0)
                 return;
+
+            // C-02: Never mutate persistent Material assets directly; clone once per shared asset and register with NDMF.
+            var clonedMaterials = new Dictionary<Material, Material>();
             foreach (var renderer in context.AvatarRootObject.GetComponentsInChildren<Renderer>(true))
             {
-                foreach (var mat in renderer.sharedMaterials)
+                var mats = renderer.sharedMaterials;
+                bool rendererChanged = false;
+                for (int i = 0; i < mats.Length; i++)
                 {
+                    var mat = mats[i];
                     if (!mat) continue;
+
+                    bool needsUpdate = false;
                     foreach (var slot in mat.GetTexturePropertyNames())
                     {
                         var tex = mat.GetTexture(slot);
+                        if (tex && replacements.ContainsKey(tex))
+                        {
+                            needsUpdate = true;
+                            break;
+                        }
+                    }
+                    if (!needsUpdate) continue;
+
+                    Material targetMat = mat;
+                    if (!string.IsNullOrEmpty(AssetDatabase.GetAssetPath(mat)) || EditorUtility.IsPersistent(mat))
+                    {
+                        if (!clonedMaterials.TryGetValue(mat, out targetMat))
+                        {
+                            targetMat = Object.Instantiate(mat);
+                            targetMat.name = mat.name;
+                            ObjectRegistry.RegisterReplacedObject(mat, targetMat);
+                            clonedMaterials[mat] = targetMat;
+                        }
+                        mats[i] = targetMat;
+                        rendererChanged = true;
+                    }
+
+                    foreach (var slot in targetMat.GetTexturePropertyNames())
+                    {
+                        var tex = targetMat.GetTexture(slot);
                         if (tex && replacements.TryGetValue(tex, out var next))
-                            mat.SetTexture(slot, next);
+                            targetMat.SetTexture(slot, next);
                     }
                 }
+                if (rendererChanged)
+                    renderer.sharedMaterials = mats;
             }
         }
     }

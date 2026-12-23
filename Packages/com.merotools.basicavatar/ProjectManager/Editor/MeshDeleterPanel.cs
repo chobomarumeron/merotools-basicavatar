@@ -20,6 +20,17 @@ namespace MeroTools.ProjectManager
             MeshDeleterSceneTool.StateChanged += OnMeshDeleteStateChanged;
         }
 
+        void DisposeMeshDeleteUi()
+        {
+            if (meshDeleteSubscribed)
+            {
+                MeshDeleterSceneTool.StateChanged -= OnMeshDeleteStateChanged;
+                meshDeleteSubscribed = false;
+            }
+            if (MeshDeleterSceneTool.ActiveTarget)
+                MeshDeleterSceneTool.StopEditing();
+        }
+
         void OnMeshDeleteStateChanged()
         {
             if (this) Repaint();
@@ -157,6 +168,8 @@ namespace MeroTools.ProjectManager
             var mesh = MeshDeleterCore.GetSourceMesh(comp.gameObject);
             int total = MeshDeleterCore.GetTotalTriangleCount(mesh);
             bool editing = MeshDeleterSceneTool.IsEditing(comp);
+            bool topoValid = MeshDeleterCore.ValidateTopology(comp, mesh, out string topoError, out bool isLegacy);
+            bool canEditObj = MeshDeleterSceneTool.CanEditSceneObject(comp.gameObject, out _);
 
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -171,6 +184,27 @@ namespace MeroTools.ProjectManager
                     Small(total > 0 ? $"削除 {comp.DeletedCount:N0} / {total:N0} 面" : "メッシュなし");
                 }
 
+                if (!topoValid && mesh)
+                {
+                    Small("⚠ " + topoError);
+                    GUILayout.Space(2);
+                    bool supported = MeshDeleterCore.CheckMeshSupported(mesh, out _);
+                    using (new EditorGUI.DisabledScope(!canEditObj || !supported))
+                    {
+                        ColorButton("現在のメッシュで設定を再作成", () =>
+                        {
+                            if (MeshDeleterSceneTool.RecreateForCurrentMesh(comp))
+                                Notice($"「{comp.gameObject.name}」の削除設定を現在のメッシュに合わせて再作成しました。");
+                            else
+                                Notice($"「{comp.gameObject.name}」の設定を再作成できませんでした（MeshのRead/Write等を確認してください）。", MessageType.Warning);
+                        }, Amber, true);
+                    }
+                }
+                else if (isLegacy && comp.DeletedCount > 0)
+                {
+                    Small("※ 旧バージョン設定（署名なし）。編集または再作成で現行形式へ移行できます。");
+                }
+
                 GUILayout.Space(2);
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -180,23 +214,27 @@ namespace MeroTools.ProjectManager
                     }
                     else
                     {
-                        using (new EditorGUI.DisabledScope(!mesh))
+                        using (new EditorGUI.DisabledScope(!mesh || !topoValid || !canEditObj))
                             ColorButton("✦ 編集する", () => MeshDeleterSceneTool.StartEditing(comp, targetRoot.transform), Pink, true);
                     }
 
-                    using (new EditorGUI.DisabledScope(comp.DeletedCount == 0))
+                    using (new EditorGUI.DisabledScope((comp.DeletedCount == 0 && topoValid) || !canEditObj))
                     {
                         if (GUILayout.Button("全復元", GUILayout.Width(54), GUILayout.Height(ActionHeight)))
                             MeshDeleterSceneTool.ClearAllDeleted(comp);
                     }
 
-                    if (GUILayout.Button("解除", GUILayout.Width(44), GUILayout.Height(ActionHeight)))
+                    using (new EditorGUI.DisabledScope(!canEditObj))
                     {
-                        if (editing) MeshDeleterSceneTool.StopEditing();
-                        Undo.DestroyObjectImmediate(comp);
-                        SceneView.RepaintAll();
-                        Notice($"{comp.gameObject.name} のメッシュ削除設定を解除しました。");
-                        GUIUtility.ExitGUI();
+                        if (GUILayout.Button("解除", GUILayout.Width(44), GUILayout.Height(ActionHeight)))
+                        {
+                            string goName = comp.gameObject ? comp.gameObject.name : "(不明)";
+                            if (editing) MeshDeleterSceneTool.StopEditing();
+                            Undo.DestroyObjectImmediate(comp);
+                            SceneView.RepaintAll();
+                            Notice($"{goName} のメッシュ削除設定を解除しました。");
+                            GUIUtility.ExitGUI();
+                        }
                     }
                 }
             }
@@ -205,6 +243,12 @@ namespace MeroTools.ProjectManager
         void AddMeshDeleterTarget(GameObject go, GameObject targetRoot)
         {
             if (!go) return;
+            // W-07 / #11: Unified check for persistent Prefab/FBX, Prefab Stage, Preview Scene, PlayMode.
+            if (!MeshDeleterSceneTool.CanEditSceneObject(go, out string editErr))
+            {
+                Notice(editErr, MessageType.Warning);
+                return;
+            }
             if (!IsUnderRoot(go, targetRoot))
             {
                 Notice($"選択オブジェクト「{go.name}」は対象アバター「{targetRoot.name}」の配下にありません。", MessageType.Warning);
@@ -220,6 +264,7 @@ namespace MeroTools.ProjectManager
                 if (childRenderers.Length == 1)
                 {
                     go = childRenderers[0].gameObject;
+                    mesh = MeshDeleterCore.GetSourceMesh(go);
                 }
                 else
                 {
@@ -228,10 +273,20 @@ namespace MeroTools.ProjectManager
                 }
             }
 
+            if (!MeshDeleterCore.CheckMeshSupported(mesh, out string unsupported))
+            {
+                Notice(unsupported, MessageType.Warning);
+                return;
+            }
+
             var existing = go.GetComponent<MeroMeshDeleter>();
             if (!existing)
             {
                 existing = Undo.AddComponent<MeroMeshDeleter>(go);
+                MeshDeleterCore.CaptureTopologySignature(existing, mesh);
+                if (PrefabUtility.IsPartOfPrefabInstance(existing))
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(existing);
+                EditorUtility.SetDirty(existing);
                 Notice($"「{go.name}」を追加しました。「編集する」を押すとSceneビューでクリック削除できます。");
             }
             else

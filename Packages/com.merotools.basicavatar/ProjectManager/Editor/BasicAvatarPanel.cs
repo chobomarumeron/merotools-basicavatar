@@ -187,6 +187,7 @@ namespace MeroTools.ProjectManager
             var root=BasicAvatarCore.FindAvatarRoot(basicAvatar);
             if(root!=basicLastRoot)
             {
+                MeroTools.MeshDeleter.MeshDeleterSceneTool.StopEditing();
                 basicLastRoot=root;
                 basicAnchorBone=root?BasicAvatarCore.GetHips(root):null;
                 pbCache=null;queuePlan=null;preCheckReport=null;

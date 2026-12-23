@@ -85,6 +85,7 @@ namespace MeroTools.ProjectManager
         {
             EditorApplication.delayCall-=ReadPage;thumbsQueued=false;requestedPage=-1;
             EditorApplication.playModeStateChanged-=PlayModeMotionCheck.OnPlayModeStateForTimer;
+            DisposeMeshDeleteUi();
             LightMode.Stop();ReleaseImages();DisposeUiCaches();report=null;plan=null;thumbnail=null;
         }
 

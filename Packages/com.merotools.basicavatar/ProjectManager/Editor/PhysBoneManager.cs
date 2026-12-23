@@ -115,9 +115,16 @@ namespace MeroTools.ProjectManager
                     {
                         if(it.propertyType!=SerializedPropertyType.ObjectReference)continue;
                         if(it.objectReferenceValue is RuntimeAnimatorController ctrl && ctrl)
-                            foreach(var c in ctrl.animationClips)if(c)clips.Add(c);
+                        {
+                            foreach(var c in ctrl.animationClips)
+                            {
+                                if(c)clips.Add(c);
+                            }
+                        }
                         else if(it.objectReferenceValue is AnimationClip clip && clip)
+                        {
                             clips.Add(clip);
+                        }
                     }
                 }
             }
@@ -128,10 +135,9 @@ namespace MeroTools.ProjectManager
                 {
                     if(b.propertyName!="m_IsActive" && b.propertyName!="m_Enabled")continue;
                     var curve=AnimationUtility.GetEditorCurve(clip,b);
-                    if(curve==null)continue;
-                    bool turnsOn=curve.keys.Any(k=>k.value>0.5f);
-                    if(turnsOn && !string.IsNullOrEmpty(b.path))
-                        animatedPaths.Add(b.path);
+                    // #12: Protect any target animated by m_IsActive/m_Enabled (including OFF-only keys).
+                    if(curve==null || curve.keys.Length==0)continue;
+                    animatedPaths.Add(b.path ?? "");
                 }
             }
 
@@ -160,8 +166,20 @@ namespace MeroTools.ProjectManager
             return animatedPaths;
         }
 
+        static bool IsActiveWithinAvatar(Transform avatarRoot,Transform target)
+        {
+            if(!target)return false;
+            for(var t=target;t && t!=avatarRoot;t=t.parent)
+            {
+                if(!t.gameObject.activeSelf)return false;
+            }
+            return true;
+        }
+
         static bool IsAnimatedOn(Transform root,Transform target,HashSet<string> animatedPaths)
         {
+            if(!target)return false;
+            if(target==root)return animatedPaths.Contains("");
             for(var t=target;t && t!=root;t=t.parent)
             {
                 string rel=AnimationUtility.CalculateTransformPath(t,root);
@@ -214,7 +232,8 @@ namespace MeroTools.ProjectManager
                 foreach(var r in renderers)
                 {
                     if(!rendererBones[r].Overlaps(bones))continue;
-                    bool visible=r.gameObject.activeInHierarchy && r.enabled;
+                    // C-05: Evaluate visibility relative to avatarRoot (ignore hidden avatar root / ancestors).
+                    bool visible=IsActiveWithinAvatar(avatarRoot.transform,r.transform) && r.enabled;
                     if(visible)info.visibleMeshes.Add(r);
                     else if(IsAnimatedOn(avatarRoot.transform,r.transform,animatedPaths))info.animatedHiddenMeshes.Add(r);
                     else info.unusedHiddenMeshes.Add(r);
@@ -266,10 +285,16 @@ namespace MeroTools.ProjectManager
             if(avatarRoot.scene.IsValid())EditorSceneManager.MarkSceneDirty(avatarRoot.scene);
         }
 
-        internal static string AutoSyncHiddenPhysBones(GameObject avatarRoot,List<PhysBoneInfo> all)
+        internal static string AutoSyncHiddenPhysBones(GameObject avatarRoot,List<PhysBoneInfo> _)
         {
+            if(!avatarRoot || EditorUtility.IsPersistent(avatarRoot) ||
+               UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage()!=null)
+                return "PrefabアセットやPrefab編集モード中は安全のため自動整理を実行しません。";
+
+            // W-09: Always re-analyze immediately before modifying PhysBones (never rely on stale UI cache).
+            var fresh=Analyze(avatarRoot);
             // Never auto-enable PhysBones that are intentionally OFF (e.g. breast size variants, tongue PB, user-disabled).
-            var toDisable=all.Where(x=>x.usage==PbUsageKind.UnusedHidden && x.isEnabled).Select(x=>x.component).Distinct().ToList();
+            var toDisable=fresh.Where(x=>x.usage==PbUsageKind.UnusedHidden && x.isEnabled).Select(x=>x.component).Distinct().ToList();
             if(toDisable.Count==0)return "停止できる未使用の揺れものはありませんでした（アニメ制御・切替用・手動OFFのPBは保護済み）。";
 
             var snap=SetupUndo.CapturePhysBones(avatarRoot,"揺れものの自動整理",toDisable);

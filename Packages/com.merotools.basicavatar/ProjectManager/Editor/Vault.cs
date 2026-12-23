@@ -97,6 +97,17 @@ namespace MeroTools.ProjectManager
                 "ファイル又は.metaが変わりました。");
         }
 
+        internal static void Purge(VaultItem item)
+        {
+            Gate.Need(item!=null && item.version==1 && Store.IsGuid(item.id),"対象データが見つかりません。");
+            Gate.Need(item.state!="復元済み" && item.state!="完全削除済み","すでに復元または削除済みです。");
+            foreach(var f in new[]{item.Safety,item.SafetyMeta,item.Moved,item.MovedMeta})
+            {
+                if(File.Exists(f))File.Delete(f);
+            }
+            item.Mark("完全削除済み");
+        }
+
         internal static VaultItem Hold(string path,string guid,bool ownerVerified)
         {
             Gate.Need(ownerVerified && Audit.Restriction(path)=="" && Store.IsGuid(guid),"対象と動的な参照がないことの確認が必要です。");

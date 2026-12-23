@@ -44,6 +44,9 @@ namespace MeroTools.ProjectManager
         const string GmTypeName="BlackStartX.GestureManager.GestureManager";
         static bool _turntable;
         static float _turnSpeed=35f;
+        static GameObject _turnBaseAvatar;
+        static Quaternion _turnBaseRot=Quaternion.identity;
+        static bool _hasTurnBaseRot;
         static TestMotionPreset _current=TestMotionPreset.Idle;
         static double _loopStart;
         static bool _loopHooked;
@@ -120,7 +123,34 @@ namespace MeroTools.ProjectManager
         internal static bool Turntable
         {
             get => _turntable;
-            set { _turntable=value; EnsureUpdateHook(); }
+            set
+            {
+                if(value && !_turntable)
+                {
+                    var av=GetControlledAvatar();
+                    if(av && (!_hasTurnBaseRot || _turnBaseAvatar!=av))
+                    {
+                        _turnBaseAvatar=av;
+                        _turnBaseRot=av.transform.rotation;
+                        _hasTurnBaseRot=true;
+                    }
+                }
+                _turntable=value;
+                EnsureUpdateHook();
+            }
+        }
+
+        internal static float TurnSpeed
+        {
+            get => _turnSpeed;
+            set => _turnSpeed=Mathf.Clamp(value,5f,180f);
+        }
+
+        internal static void ResetTurntableFront()
+        {
+            var av=GetControlledAvatar();
+            if(!av)return;
+            av.transform.rotation=(_hasTurnBaseRot && _turnBaseAvatar==av)?_turnBaseRot:Quaternion.identity;
         }
 
         internal static TestMotionPreset Current => _current;
@@ -348,19 +378,48 @@ namespace MeroTools.ProjectManager
         {
             if(string.IsNullOrEmpty(name))return false;
             string n=name.ToLowerInvariant();
-            if(n.Contains("back") || n.Contains("left") || n.Contains("right") || n.Contains("strafe") || n.Contains("pet") || n.Contains("mochimaru"))
+            if(n.Contains("back") || n.Contains("left") || n.Contains("right") || n.Contains("strafe") ||
+               n.Contains("pet") || n.Contains("mochimaru") || n.Contains("turn") ||
+               n.Contains("l45") || n.Contains("r45") || n.Contains("l90") || n.Contains("r90") ||
+               n.Contains("l135") || n.Contains("r135") || n.Contains("_180") || n.Contains("180_") ||
+               n.EndsWith("_b") || n.Contains("_b_") || n.EndsWith("_l") || n.Contains("_l_") ||
+               n.EndsWith("_r") || n.Contains("_r_") || n.Contains("_bw"))
                 return false;
             switch(preset)
             {
                 case TestMotionPreset.Walk:
-                    return (n.Contains("walk") || n.Contains("歩")) && !n.Contains("crouch") && !n.Contains("prone") && !n.Contains("crawl");
+                    return (n.Contains("walk") || n.Contains("歩")) &&
+                           !n.Contains("crouch") && !n.Contains("prone") && !n.Contains("crawl") &&
+                           !n.Contains("vrlow") && !n.Contains("_low") && !n.Contains("low_") &&
+                           !n.Contains("squat") && !n.Contains("sneak") && !n.Contains("sit");
                 case TestMotionPreset.Run:
-                    return (n.Contains("run") || n.Contains("sprint") || n.Contains("jog") || n.Contains("走")) && !n.Contains("crouch");
+                    return (n.Contains("run") || n.Contains("sprint") || n.Contains("jog") || n.Contains("走")) &&
+                           !n.Contains("crouch") && !n.Contains("prone") && !n.Contains("crawl") &&
+                           !n.Contains("vrlow") && !n.Contains("_low") && !n.Contains("low_") &&
+                           !n.Contains("squat") && !n.Contains("sneak") && !n.Contains("sit");
                 case TestMotionPreset.CrouchWalk:
                     return (n.Contains("crouch") && n.Contains("walk")) || n.Contains("crouchwalk") || n.Contains("しゃがみ歩");
                 default:
                     return false;
             }
+        }
+
+        static int ScoreLocomotionClip(AnimationClip clip,TestMotionPreset preset)
+        {
+            if(!clip)return int.MinValue;
+            string n=clip.name.ToLowerInvariant();
+            int score=0;
+            if(n=="walk" || n=="run" || n=="crouchwalk")score+=80;
+            if(n.Contains("forward") || n.Contains("_fwd") || n.Contains("fwd_") || n.Contains("front") ||
+               n.EndsWith("_f") || n.Contains("_f_") || n.Contains("_f0") || n.Contains("straight"))
+                score+=50;
+            if(n.Contains("stand") || n.Contains("normal"))score+=25;
+            if(n.Contains("armlock") || n.Contains("lock"))score-=35;
+            if(n.Contains("half") || n.Contains("low") || n.Contains("vr") || n.Contains("start") || n.Contains("stop") || n.Contains("end"))
+                score-=25;
+            if(clip.length>=0.4f && clip.length<=3.5f)score+=20;
+            score-=Mathf.Min(30,n.Length/2);
+            return score;
         }
 
         static void CollectClipsFromMotion(Motion motion,List<AnimationClip> dst,HashSet<Object> visited)
@@ -397,13 +456,17 @@ namespace MeroTools.ProjectManager
                         CollectClipsFromMotion(st.state?.motion,clips,visited);
                 }
             }
-            return clips.FirstOrDefault(c=>IsRealLocomotionClip(c) && MatchesPresetName(c.name,preset));
+            return clips
+                .Where(c=>IsRealLocomotionClip(c) && MatchesPresetName(c.name,preset))
+                .OrderByDescending(c=>ScoreLocomotionClip(c,preset))
+                .FirstOrDefault();
         }
 
         static AnimationClip FindProjectLocomotionClip(TestMotionPreset preset)
         {
             string[] guids=AssetDatabase.FindAssets("t:AnimationClip",new[]{"Assets"});
             AnimationClip best=null;
+            int bestScore=int.MinValue;
             foreach(var g in guids)
             {
                 string path=AssetDatabase.GUIDToAssetPath(g);
@@ -414,9 +477,8 @@ namespace MeroTools.ProjectManager
                 if(!MatchesPresetName(fn,preset))continue;
                 var clip=AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
                 if(!clip || !clip.isHumanMotion || !IsRealLocomotionClip(clip))continue;
-                // Prefer clips with realistic loop duration (0.4s..4.0s)
-                if(clip.length>=0.4f && clip.length<=4.0f)return clip;
-                if(!best)best=clip;
+                int sc=ScoreLocomotionClip(clip,preset);
+                if(sc>bestScore){ bestScore=sc; best=clip; }
             }
             return best;
         }
@@ -893,6 +955,53 @@ namespace MeroTools.ProjectManager
             return list;
         }
 
+        const string PlayT0Key="MeroTools.PM.PlayT0";
+        const string PlayT1Key="MeroTools.PM.PlayT1";
+        const string PlayT2Key="MeroTools.PM.PlayT2";
+
+        internal static void OnPlayModeStateForTimer(PlayModeStateChange state)
+        {
+            long now=DateTime.UtcNow.Ticks;
+            if(state==PlayModeStateChange.ExitingEditMode)
+            {
+                if(!TryReadTicks(PlayT0Key,out long t0) || TimeSpan.FromTicks(now-t0).TotalSeconds>3.0)
+                    SessionState.SetString(PlayT0Key,now.ToString());
+                SessionState.EraseString(PlayT1Key);
+                SessionState.EraseString(PlayT2Key);
+            }
+            else if(state==PlayModeStateChange.EnteredPlayMode)
+            {
+                SessionState.SetString(PlayT1Key,now.ToString());
+            }
+            else if(state==PlayModeStateChange.EnteredEditMode)
+            {
+                SessionState.EraseString(PlayT0Key);
+                SessionState.EraseString(PlayT1Key);
+                SessionState.EraseString(PlayT2Key);
+            }
+        }
+
+        internal static void MarkPlayAvatarReady()
+        {
+            if(string.IsNullOrEmpty(SessionState.GetString(PlayT2Key,"")))
+                SessionState.SetString(PlayT2Key,DateTime.UtcNow.Ticks.ToString());
+        }
+
+        static bool TryReadTicks(string key,out long ticks)
+            => long.TryParse(SessionState.GetString(key,""),out ticks) && ticks>0;
+
+        internal static string GetPlayStartupBreakdown()
+        {
+            if(!TryReadTicks(PlayT0Key,out long t0))return null;
+            if(!TryReadTicks(PlayT1Key,out long t1))return null;
+            if(!TryReadTicks(PlayT2Key,out long t2))t2=DateTime.UtcNow.Ticks;
+            double unitySec=Math.Max(0.0,TimeSpan.FromTicks(t1-t0).TotalSeconds);
+            double gmSec=Math.Max(0.0,TimeSpan.FromTicks(t2-t1).TotalSeconds);
+            double totalSec=Math.Max(0.0,TimeSpan.FromTicks(t2-t0).TotalSeconds);
+            if(totalSec>300.0)return null;
+            return $"⏱ Play起動：合計 {totalSec:0.1}秒（Unity切替・NDMF {unitySec:0.1}秒 ／ GM準備 {gmSec:0.1}秒）";
+        }
+
         internal static void StartPlayModeWithGestureManager()
         {
             if(EditorApplication.isPlaying)return;
@@ -906,6 +1015,9 @@ namespace MeroTools.ProjectManager
                 gmGo.AddComponent(gmType);
                 Undo.RegisterCreatedObjectUndo(gmGo,"Add GestureManager for Try-On");
             }
+            SessionState.SetString(PlayT0Key,DateTime.UtcNow.Ticks.ToString());
+            SessionState.EraseString(PlayT1Key);
+            SessionState.EraseString(PlayT2Key);
             EditorApplication.isPlaying=true;
         }
 
@@ -915,6 +1027,8 @@ namespace MeroTools.ProjectManager
             StopCustomClip();
             RestoreRootMotion();
             Turntable=false;
+            _hasTurnBaseRot=false;
+            _turnBaseAvatar=null;
             _current=TestMotionPreset.Idle;
             EnsureUpdateHook();
             if(EditorApplication.isPlaying)EditorApplication.isPlaying=false;

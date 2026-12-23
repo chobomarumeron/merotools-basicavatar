@@ -37,6 +37,14 @@ namespace MeroTools.TextureBudget
             if (!budget || !budget.enabled)
                 return;
 
+            if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode
+                && !UnityEditor.BuildPipeline.isBuildingPlayer
+                && UnityEditor.EditorPrefs.GetBool("MeroTools.PM.SkipTexBudgetInPlay", false))
+            {
+                Object.DestroyImmediate(budget);
+                return;
+            }
+
             var lac = new LacTextureBridge();
             var animationObjects = context.Extension<AnimatorServicesContext>()
                 .AnimationIndex.GetPPtrReferencedObjectsWithBinding;

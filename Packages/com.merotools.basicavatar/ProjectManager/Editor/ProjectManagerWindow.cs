@@ -46,12 +46,14 @@ namespace MeroTools.ProjectManager
         {
             minSize=new Vector2(295,260);
             wantsMouseMove=true;
+            EditorApplication.playModeStateChanged-=PlayModeMotionCheck.OnPlayModeStateForTimer;
+            EditorApplication.playModeStateChanged+=PlayModeMotionCheck.OnPlayModeStateForTimer;
             queued=false; stale=true;
             try{ReloadRegistry();}catch(Exception e){Notice("管理情報を読めません。"+e.Message,MessageType.Error); }
         }
 
         void OnHierarchyChange(){ stale=true; InvalidateAvatarUiCaches(); }
-        void OnProjectChange(){ stale=true; }
+        void OnProjectChange(){ stale=true; InvalidateTransferScan(); }
         void OnSelectionChange(){ if(selected>=0 && selected<Tabs.Length && (Tabs[selected]=="アバター編集" || Tabs[selected]=="診断"))Repaint(); }
 
         internal void Perform(Action work)
@@ -426,15 +428,6 @@ namespace MeroTools.ProjectManager
             }
         }
 
-        string StatusLine()
-        {
-            string sName=UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-            if(string.IsNullOrEmpty(sName))sName="未保存シーン";
-            if(EditorApplication.isPlaying)return $"▶ Playモード中　シーン: {sName}";
-            return $"シーン: {sName}　登録 {registry?.entries.Count.ToString()??"?"} 体　"+(Gate.AutoSave?"自動保存 ON":"自動保存 OFF")+
-                (LightMode.Active?"　軽量 ON":"");
-        }
-
         void Tab(string name)
         {
             if(name=="ホーム" || name=="アバター")name="Scene";
@@ -472,7 +465,7 @@ namespace MeroTools.ProjectManager
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 SectionHeader("ファイル管理・バックアップ・設定",Cyan);
-                ColorButton("容量と重複を調べる（アセット整理）",()=>Tab("整理"),Cyan,false);
+                ColorButton("アセット整理（重い・重複・未使用を隔離/削除）",()=>Tab("整理"),Cyan,false);
                 ColorButton("バックアップと復旧",()=>Tab("バックアップ"),Amber,false);
                 ColorButton("設定と保存先",()=>Tab("設定"),Pink,false);
             }
@@ -482,16 +475,6 @@ namespace MeroTools.ProjectManager
             plan=null;sharedPlans=null;showSolo=false;
             Analyze(true);
             Tab("診断");
-        }
-        void Home()
-        {
-            H("いまのシーン");
-            Button("シーンをチェック",CheckCurrent,true);
-            Small("参照と負荷を確認します。保存・変更はしません。");
-            H("作業する");
-            Recent();
-            Button(LightMode.Active?"軽量モードを解除":"一時的に軽くする",ToggleLight);
-            Small(LightMode.Active?"プレビューを戻すには解除してください。":"軽量モードでは一部のプレビューが止まります。");
         }
         void DisplayNotes(SceneMap map)
         {
@@ -558,7 +541,7 @@ namespace MeroTools.ProjectManager
                 }
                 if(report.Loaded>0)
                 {
-                    Button("アバターを管理",()=>Tab("アバター"),true);
+                    Button("Scene一覧へ戻る",()=>Tab("Scene"),true);
                     details=EditorGUILayout.Foldout(details,"分けずにアバターを選ぶ",true);
                     if(details)foreach(var d in report.Avatars)
                     {
@@ -581,7 +564,7 @@ namespace MeroTools.ProjectManager
         void Settings()
         {
             H("環境");
-            Small("0.4.0 preview 3　Alt + 1～4 でタブ移動");
+            Small("MeroTools BasicAvatar & Project Manager  2.0.0-beta.2　（Alt + 1～4 でタブ移動）");
             P("Unity "+Application.unityVersion+"　対象 "+EditorUserBuildSettings.activeBuildTarget);
             P(Gate.Avatar!=null?"VRChat Avatars SDKを検出":"SDKなし。診断の一部のみ利用可能です。");
             H("自動保存");

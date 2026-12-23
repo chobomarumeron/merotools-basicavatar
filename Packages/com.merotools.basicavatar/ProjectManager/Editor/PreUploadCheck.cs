@@ -189,13 +189,196 @@ namespace MeroTools.ProjectManager
             // Plain-Japanese actionable advice (Top issues)
             if(r.missingScripts>0)r.tips.Add($"⚠ スクリプト欠損（Missing Script）が {r.missingScripts} 件あります。");
             double texVal=r.postBuildTextureMb??r.textureMb;
-            if(texVal>110.0)r.tips.Add($"・テクスチャ容量が大きめ（{texVal:0.0} MB）→ 「基本」でテクスチャ圧縮（Texture Budget）を有効にすると軽くなります。");
+            if(texVal>110.0)r.tips.Add($"・テクスチャ容量が大きめ（{texVal:0.0} MB）→ 「セットアップ」のテクスチャ圧縮（Texture Budget）を有効にすると軽くなります。");
             if(r.activePhysBones>16 || r.pbAffectedTransforms>128)r.tips.Add($"・揺れものが多め（{r.activePhysBones} 個 / 影響ボーン {r.pbAffectedTransforms} 本）→ 「揺れもの」で未使用PBを止めると軽くなります。");
-            if(r.triangles>70000)r.tips.Add($"・ポリゴン数が {r.triangles:N0}（PC上限目安 70,000 超）→ 「基本」の AAO Trace And Optimize で不要メッシュを自動削減できます。");
+            if(r.triangles>70000)r.tips.Add($"・ポリゴン数が {r.triangles:N0}（PC上限目安 70,000 超）→ 「セットアップ」の AAO Trace And Optimize で不要メッシュを自動削減できます。");
             if(r.materialSlots>16)r.tips.Add($"・マテリアル枠が {r.materialSlots} 個 → AAO や不要衣装の整理で軽量化できます。");
             if(r.tips.Count==0)r.tips.Add("✔ 大きなボトルネックは見当たりません。そのままアップロードしやすい状態です！");
 
             return r;
+        }
+
+        internal sealed class PlayRuntimeStats
+        {
+            internal string overallRank="Unknown";
+            internal int polyCount;
+            internal int skinnedMeshCount;
+            internal int meshCount;
+            internal int materialCount;
+            internal int boneCount;
+            internal int pbComponents;
+            internal int pbAffectedTransforms;
+            internal int pbColliders;
+            internal int contacts;
+            internal int lights;
+            internal int particles;
+            internal int audioSources;
+            internal double textureMemoryMb;
+            internal double uncompressedMb;
+            internal double downloadEstimateMb;
+            internal bool fromVrcSdk;
+            internal bool texSkipWasOn;
+        }
+
+        static int ReadIntMember(object obj,string name,int fallback=0)
+        {
+            if(obj==null)return fallback;
+            var t=obj.GetType();
+            var f=t.GetField(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance);
+            if(f!=null)
+            {
+                var v=f.GetValue(obj);
+                if(v is int iv)return iv;
+                if(v is uint uv)return (int)uv;
+                if(v is long lv)return (int)lv;
+                if(v is ulong ulv)return (int)Math.Min(int.MaxValue,ulv);
+            }
+            var p=t.GetProperty(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance);
+            if(p!=null)
+            {
+                var v=p.GetValue(obj);
+                if(v is int iv)return iv;
+                if(v is uint uv)return (int)uv;
+                if(v is long lv)return (int)lv;
+                if(v is ulong ulv)return (int)Math.Min(int.MaxValue,ulv);
+            }
+            return fallback;
+        }
+
+        static double ReadDoubleMember(object obj,string name,double fallback=0)
+        {
+            if(obj==null)return fallback;
+            var t=obj.GetType();
+            var f=t.GetField(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance);
+            if(f!=null)
+            {
+                var v=f.GetValue(obj);
+                if(v is double dv)return dv;
+                if(v is float fv)return fv;
+                if(v is ulong ulv)return ulv;
+                if(v is long lv)return lv;
+                if(v is int iv)return iv;
+            }
+            var p=t.GetProperty(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance);
+            if(p!=null)
+            {
+                var v=p.GetValue(obj);
+                if(v is double dv)return dv;
+                if(v is float fv)return fv;
+                if(v is ulong ulv)return ulv;
+                if(v is long lv)return lv;
+                if(v is int iv)return iv;
+            }
+            return fallback;
+        }
+
+        internal static PlayRuntimeStats MeasurePlayRuntime(GameObject avatarRoot)
+        {
+            var s=new PlayRuntimeStats
+            {
+                texSkipWasOn=EditorPrefs.GetBool("MeroTools.PM.SkipTexBudgetInPlay",false)
+            };
+            if(!avatarRoot)return s;
+
+            // Estimate mesh runtime memory for uncompressed/download size
+            long meshBytes=0;
+            var seenMeshes=new HashSet<Mesh>();
+            var uniqueBones=new HashSet<Transform>();
+            foreach(var r in avatarRoot.GetComponentsInChildren<Renderer>(false))
+            {
+                if(!r.enabled)continue;
+                if(r is SkinnedMeshRenderer smr)
+                {
+                    if(smr.sharedMesh && seenMeshes.Add(smr.sharedMesh))
+                        meshBytes+=UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(smr.sharedMesh);
+                    if(smr.bones!=null)
+                        foreach(var b in smr.bones)if(b)uniqueBones.Add(b);
+                }
+                else if(r is MeshRenderer)
+                {
+                    var mf=r.GetComponent<MeshFilter>();
+                    if(mf && mf.sharedMesh && seenMeshes.Add(mf.sharedMesh))
+                        meshBytes+=UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(mf.sharedMesh);
+                }
+            }
+
+            // Try official VRChat SDK AvatarPerformance.CalculatePerformanceStats
+            try
+            {
+                var perfType=BasicAvatarCore.FindType("VRC.SDKBase.Validation.Performance.AvatarPerformance");
+                var statsType=BasicAvatarCore.FindType("VRC.SDKBase.Validation.Performance.Stats.AvatarPerformanceStats");
+                var catType=BasicAvatarCore.FindType("VRC.SDKBase.Validation.Performance.AvatarPerformanceCategory");
+                if(perfType!=null && statsType!=null)
+                {
+                    object statsObj=Activator.CreateInstance(statsType,new object[]{false});
+                    var calcMethod=perfType.GetMethod("CalculatePerformanceStats",
+                        BindingFlags.Public|BindingFlags.Static,null,
+                        new[]{typeof(string),typeof(GameObject),statsType,typeof(bool)},null);
+                    if(calcMethod!=null && statsObj!=null)
+                    {
+                        calcMethod.Invoke(null,new[]{avatarRoot.name,avatarRoot,statsObj,false});
+                        s.polyCount=ReadIntMember(statsObj,"polyCount");
+                        s.skinnedMeshCount=ReadIntMember(statsObj,"skinnedMeshCount");
+                        s.meshCount=ReadIntMember(statsObj,"meshCount");
+                        s.materialCount=ReadIntMember(statsObj,"materialCount");
+                        s.boneCount=ReadIntMember(statsObj,"boneCount",uniqueBones.Count);
+                        s.lights=ReadIntMember(statsObj,"lightCount");
+                        s.particles=ReadIntMember(statsObj,"particleSystemCount");
+                        s.audioSources=ReadIntMember(statsObj,"audioSourceCount");
+                        s.contacts=ReadIntMember(statsObj,"contactCount");
+                        var pbField=statsType.GetField("physBone",BindingFlags.Public|BindingFlags.Instance);
+                        var pbObj=pbField?.GetValue(statsObj);
+                        if(pbObj!=null)
+                        {
+                            s.pbComponents=ReadIntMember(pbObj,"componentCount");
+                            s.pbAffectedTransforms=ReadIntMember(pbObj,"transformCount");
+                            s.pbColliders=ReadIntMember(pbObj,"colliderCount");
+                        }
+                        // textureMemory in VRC SDK is in bytes (ulong?)
+                        double texBytes=ReadDoubleMember(statsObj,"textureMemory",0);
+                        s.textureMemoryMb=texBytes/(1024.0*1024.0);
+                        if(catType!=null)
+                        {
+                            var ratingMethod=statsType.GetMethod("GetPerformanceRatingForCategory",new[]{catType});
+                            if(ratingMethod!=null)
+                            {
+                                object overallEnum=Enum.Parse(catType,"Overall");
+                                string rating=ratingMethod.Invoke(statsObj,new[]{overallEnum})?.ToString()??"";
+                                if(rating=="VeryPoor")rating="Very Poor";
+                                if(!string.IsNullOrEmpty(rating))s.overallRank=rating;
+                            }
+                        }
+                        s.fromVrcSdk=true;
+                    }
+                }
+            }
+            catch { s.fromVrcSdk=false; }
+
+            // Fallback / supplement if SDK stats unavailable or textureMemory came back 0
+            if(!s.fromVrcSdk || s.textureMemoryMb<=0.001)
+            {
+                var rep=Measure(avatarRoot,false);
+                if(!s.fromVrcSdk)
+                {
+                    s.polyCount=rep.triangles;
+                    s.skinnedMeshCount=rep.skinnedMeshes;
+                    s.materialCount=rep.materialSlots;
+                    s.boneCount=uniqueBones.Count;
+                    s.pbComponents=rep.activePhysBones;
+                    s.pbAffectedTransforms=rep.pbAffectedTransforms;
+                    s.contacts=rep.contacts;
+                    s.lights=avatarRoot.GetComponentsInChildren<Light>(false).Count(x=>x.enabled);
+                    s.particles=avatarRoot.GetComponentsInChildren<ParticleSystem>(false).Length;
+                    s.audioSources=avatarRoot.GetComponentsInChildren<AudioSource>(false).Count(x=>x.enabled);
+                    s.overallRank=rep.pcRank;
+                }
+                if(s.textureMemoryMb<=0.001) s.textureMemoryMb=rep.textureMb;
+            }
+
+            double meshMb=meshBytes/(1024.0*1024.0);
+            s.uncompressedMb=s.textureMemoryMb+meshMb+2.5;
+            s.downloadEstimateMb=Math.Max(1.0,s.textureMemoryMb*0.42 + meshMb*0.38 + 1.2);
+            return s;
         }
     }
 }

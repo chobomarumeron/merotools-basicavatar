@@ -199,6 +199,7 @@ namespace MeroTools.ProjectManager
             }
             return true;
         }
+        [NonSerialized] GUIStyle dropBoxStyle;
         void HierarchySplitUI()
         {
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -212,7 +213,9 @@ namespace MeroTools.ProjectManager
                 {
                     Rounded(box,new Color(1f,.39f,.65f,.42f));
                     Rounded(new Rect(box.x+1,box.y+1,Mathf.Max(0,box.width-2),Mathf.Max(0,box.height-2)),new Color(.12f,.105f,.145f));
-                    GUI.Label(box,"ここにHierarchyからアバターをドロップ（子もOK）",caption.alignment==TextAnchor.MiddleCenter?caption:new GUIStyle(caption){alignment=TextAnchor.MiddleCenter});
+                    if(dropBoxStyle==null)
+                        dropBoxStyle=new GUIStyle(caption){alignment=TextAnchor.MiddleCenter};
+                    GUI.Label(box,"ここにHierarchyからアバターをドロップ（子もOK）",dropBoxStyle);
                 }
                 if(GUI.enabled && (Event.current.type==EventType.DragUpdated || Event.current.type==EventType.DragPerform))
                     if(PickDrop(box,Event.current.type,Event.current.mousePosition,DragAndDrop.objectReferences))Event.current.Use();

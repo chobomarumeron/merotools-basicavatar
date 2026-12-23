@@ -28,6 +28,7 @@ namespace MeroTools.ProjectManager
         [NonSerialized] string priorFilter;
         [NonSerialized] int requestedPage=-1;
         [NonSerialized] bool thumbsQueued;
+        [NonSerialized] GUIStyle avatarInitialStyle;
 
         // Registry.Replace swaps the whole list. Keep the tiny sorted result between
         // UI events, and only prepare this page's thumbnails outside of OnGUI.
@@ -83,38 +84,8 @@ namespace MeroTools.ProjectManager
         void OnDisable()
         {
             EditorApplication.delayCall-=ReadPage;thumbsQueued=false;requestedPage=-1;
+            EditorApplication.playModeStateChanged-=PlayModeMotionCheck.OnPlayModeStateForTimer;
             LightMode.Stop();ReleaseImages();DisposeUiCaches();report=null;plan=null;thumbnail=null;
-        }
-
-        void Recent()
-        {
-            if(registry==null || registry.entries.Count==0)
-            {
-                Button("アバター管理を開く",()=>Tab("アバター"),true);
-                return;
-            }
-            FilteredIndex();
-            LoadPageLater();
-            string activePath=SceneManager.GetActiveScene().path;
-            if(recent.Length>0)H("最近開いたアバター");
-            foreach(var e in recent)
-            {
-                bool isCurrent=!string.IsNullOrEmpty(activePath) && e.displayPath==activePath;
-                using(new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
-                {
-                    if(!string.IsNullOrEmpty(e.thumbnailKey) && images.TryGetValue(e.thumbnailKey,out var icon) && icon)
-                        GUILayout.Label(icon,GUILayout.Width(42),GUILayout.Height(42));
-                    else
-                        GUILayout.Label(System.Globalization.StringInfo.GetNextTextElement(e.label),heading,GUILayout.Width(28),GUILayout.Height(42));
-                    using(new EditorGUILayout.VerticalScope())
-                    {
-                        GUILayout.Space(4);
-                        using(new EditorGUI.DisabledScope(isCurrent))
-                            SmallButton((e.favorite?"★  ":"")+e.label+(isCurrent?"（表示中）":""),()=>OpenScene(e.sceneGuid,false),!isCurrent);
-                    }
-                }
-            }
-            Button("すべての登録を見る",()=>Tab("アバター"));
         }
 
         void OpenScene(string guid,bool additive)
@@ -177,21 +148,7 @@ namespace MeroTools.ProjectManager
 
         void ExportAvatarPackage(Entry entry)
         {
-            var autoSaved=Gate.AutoSave?Gate.SaveDirtyScenes():Array.Empty<string>();
-            var p=PackageExport.Inspect(entry);
-            string vpmText=p.vpmPackages.Length>0
-                ? string.Join(", ",p.vpmPackages.Take(10))+(p.vpmPackages.Length>10?" ほか":"")
-                : "（Assets内のみ）";
-            string body=$"対象：{entry.label}\nシーン：{p.scenePath}\nAssets内アセット：{p.assets.Length} 件（合計約 {Store.Bytes(p.totalBytes)}）\n\n"+
-                $"移行先プロジェクトに必要なVPMパッケージ：\n{vpmText}\n\n"+
-                "※個人プロジェクト間の非破壊移行用です。購入アバター・衣装素材を含むため第三者へ配布しないでください。";
-            if(!Confirm("UnityPackage 書き出し",body,"保存先を選ぶ"))return;
-            string defaultName=PackageExport.SafeName(entry.label)+"_"+DateTime.Now.ToString("yyyyMMdd")+".unitypackage";
-            string dest=EditorUtility.SaveFilePanel("UnityPackageを保存","",defaultName,"unitypackage");
-            if(string.IsNullOrEmpty(dest))return;
-            string savedPath=PackageExport.Export(entry,dest,out var done);
-            string savedNote=autoSaved.Length>0?"（事前に自動保存済み）":"";
-            Notice($"UnityPackageを書き出しました（{done.assets.Length} 件）：{savedPath}{savedNote}");
+            OpenExportConfigurator(entry);
         }
 
         void SceneToolsUI()
@@ -278,7 +235,7 @@ namespace MeroTools.ProjectManager
 
         void WorkspacePanel()
         {
-            if(registry==null){H("アバター管理");Button("一覧を読み直す",ReloadRegistry);return;}
+            if(registry==null){H("シーン一覧");Button("一覧を読み直す",ReloadRegistry);return;}
 
             var active=SceneManager.GetActiveScene();
             string activePath=active.path??"";
@@ -294,6 +251,8 @@ namespace MeroTools.ProjectManager
 
             SceneToolsUI();
             SoloFaceEmoUI();
+            if(exportPlan!=null)ExportConfiguratorPanel();
+            TransferHandoffBar();
 
             H("登録済みアバター");
             using(new EditorGUILayout.HorizontalScope())
@@ -333,8 +292,9 @@ namespace MeroTools.ProjectManager
                         if(Event.current.type==EventType.Repaint)
                         {
                             Rounded(r,new Color(.24f,.18f,.26f));
-                            GUI.Label(r,System.Globalization.StringInfo.GetNextTextElement(item.label),
-                                new GUIStyle(heading){alignment=TextAnchor.MiddleCenter,fontSize=18});
+                            if(avatarInitialStyle==null)
+                                avatarInitialStyle=new GUIStyle(heading){alignment=TextAnchor.MiddleCenter,fontSize=18};
+                            GUI.Label(r,System.Globalization.StringInfo.GetNextTextElement(item.label),avatarInitialStyle);
                         }
                     }
                     GUILayout.Space(4);

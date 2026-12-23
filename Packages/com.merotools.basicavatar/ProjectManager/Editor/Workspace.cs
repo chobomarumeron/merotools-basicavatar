@@ -232,6 +232,16 @@ namespace MeroTools.ProjectManager
                 if(small)Object.DestroyImmediate(small);
             }
         }
+        internal static string SavePngBytes(byte[] pngBytes)
+        {
+            Gate.Need(pngBytes!=null && pngBytes.Length>33 && pngBytes.Length<=524288,"サムネイル画像が不正です。");
+            string key=Store.Id();
+            string file=Store.Local("Thumbs/"+key+".png");
+            Store.EnsureParent(file);
+            using(var f=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                f.Write(pngBytes,0,pngBytes.Length);
+            return key;
+        }
         internal static Texture2D Load(string key)
         {
             if(!Store.IsGuid(key)) return null;

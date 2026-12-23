@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -6,16 +7,70 @@ namespace MeroTools.ProjectManager
 {
     public sealed partial class ProjectManagerWindow
     {
+        [NonSerialized] PreUploadCheck.PlayRuntimeStats playStatsCache;
+        [NonSerialized] GameObject playStatsAvatar;
+        [NonSerialized] bool showPlayStatsDetails;
+
+        const string SkipTexBudgetInPlayKey="MeroTools.PM.SkipTexBudgetInPlay";
+
         // ==================== 4. チェックツールタブ（照明・Bloom・試着/EX/動き） ====================
         void CheckToolsPanel()
         {
             PlayModeMotionUI();
-            if(!EditorApplication.isPlaying)
+            if(EditorApplication.isPlaying)
             {
                 Space();
-                LightingPreviewBar();
+                PlayRuntimeStatsCard();
+            }
+            else
+            {
+                playStatsCache=null;
+                playStatsAvatar=null;
+            }
+            Space();
+            LightingPreviewBar();
+            Space();
+            PostProcessPreviewBar();
+        }
+
+        void PlayRuntimeStatsCard()
+        {
+            var av=PlayModeMotionCheck.GetControlledAvatar();
+            if(!av)return;
+            PlayModeMotionCheck.MarkPlayAvatarReady();
+            if(playStatsCache==null || playStatsAvatar!=av)
+            {
+                playStatsAvatar=av;
+                playStatsCache=PreUploadCheck.MeasurePlayRuntime(av);
+            }
+            var s=playStatsCache;
+            Color rankCol=s.overallRank=="Excellent"||s.overallRank=="Good"?Emerald
+                :s.overallRank=="Medium"||s.overallRank=="Poor"?Amber:Danger;
+
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                SectionHeader($"VRC性能・容量（{s.overallRank}）",rankCol);
+                string timing=PlayModeMotionCheck.GetPlayStartupBreakdown();
+                if(!string.IsNullOrEmpty(timing))Small(timing);
+                Small(s.fromVrcSdk?"Play時の実ビルド結果（VRChat SDK基準）":"Play時の実ビルド結果（推定）");
+                if(s.texSkipWasOn)
+                    Small("※「Play中の圧縮スキップ」ONのため、テクスチャ容量は圧縮前の数値です。");
                 Space();
-                PostProcessPreviewBar();
+                P($"テクスチャ容量 (VRAM)：{s.textureMemoryMb:0.0} MB");
+                Small($"ダウンロード容量目安：約 {s.downloadEstimateMb:0.0} MB ／ 非圧縮目安：約 {s.uncompressedMb:0.0} MB");
+                Small($"ポリゴン数：{s.polyCount:N0}　マテリアル枠：{s.materialCount}　ボーン：{s.boneCount}");
+                Small($"PhysBone：{s.pbComponents} 個（影響ボーン {s.pbAffectedTransforms} 本 / コライダー {s.pbColliders}）　Contact：{s.contacts}");
+
+                showPlayStatsDetails=EditorGUILayout.Foldout(showPlayStatsDetails,"詳細内訳（メッシュ・ライト等）",true);
+                if(showPlayStatsDetails)
+                {
+                    Small($"Skinned Mesh：{s.skinnedMeshCount}　Mesh：{s.meshCount}");
+                    Small($"Light：{s.lights}　Particle：{s.particles}　AudioSource：{s.audioSources}");
+                }
+                ColorSmallButton("↺ 容量・性能を再計測",()=>{
+                    playStatsCache=PreUploadCheck.MeasurePlayRuntime(av);
+                    Notice($"Play実測を更新しました（{playStatsCache.overallRank} / VRAM {playStatsCache.textureMemoryMb:0.0} MB）。");
+                },Cyan,false);
             }
         }
 
@@ -27,8 +82,36 @@ namespace MeroTools.ProjectManager
                 if(!EditorApplication.isPlaying)
                 {
                     exMenuStack.Clear();activePuppet=null;
-                    Small("Playモードに入り、VRChatと同じ円形EXメニュー・左右ハンドジェスチャー・連続歩行/走り/ジャンプ着地/独自スクワット/体ひねり/AFKを確認できます。");
+                    Small("Playモードに入り、VRChatと同じ円形EXメニュー・左右ハンドジェスチャー・動き・実容量を確認できます。");
                     ColorButton("▶ 試着チェック開始（Play）",()=>PlayModeMotionCheck.StartPlayModeWithGestureManager(),Emerald,true);
+
+                    Space();
+                    Small("Play起動の高速化オプション（任意）");
+                    bool curSkip=EditorPrefs.GetBool(SkipTexBudgetInPlayKey,false);
+                    bool nextSkip=NeonToggle("Play中のテクスチャ圧縮をスキップ",curSkip,Cyan);
+                    if(nextSkip!=curSkip)
+                    {
+                        EditorPrefs.SetBool(SkipTexBudgetInPlayKey,nextSkip);
+                        Notice(nextSkip?"Play中のテクスチャ圧縮スキップをONにしました（アップロード時は圧縮されます）。":"Play中のテクスチャ圧縮スキップをOFFにしました。");
+                    }
+                    bool curFast=EditorSettings.enterPlayModeOptionsEnabled &&
+                                 (EditorSettings.enterPlayModeOptions & EnterPlayModeOptions.DisableDomainReload)!=0;
+                    bool nextFast=NeonToggle("高速Play（Domain Reloadスキップ）",curFast,Amber);
+                    if(nextFast!=curFast)
+                    {
+                        if(nextFast)
+                        {
+                            EditorSettings.enterPlayModeOptionsEnabled=true;
+                            EditorSettings.enterPlayModeOptions=EnterPlayModeOptions.DisableDomainReload;
+                            Notice("高速PlayをONにしました（Scene Reloadは維持。挙動が変な場合はOFFにしてください）。");
+                        }
+                        else
+                        {
+                            EditorSettings.enterPlayModeOptionsEnabled=false;
+                            EditorSettings.enterPlayModeOptions=EnterPlayModeOptions.None;
+                            Notice("高速PlayをOFF（Unity標準）へ戻しました。");
+                        }
+                    }
                     return;
                 }
 
@@ -58,7 +141,17 @@ namespace MeroTools.ProjectManager
                     ColorSmallButton(PlayModeMotionCheck.Turntable?"回転を止める":"360°回転",()=>{
                         PlayModeMotionCheck.Turntable=!PlayModeMotionCheck.Turntable;
                     },Cyan,PlayModeMotionCheck.Turntable);
+                    ColorSmallButton("正面に戻す",()=>{
+                        PlayModeMotionCheck.ResetTurntableFront();
+                        Notice("アバターを正面へ戻しました。");
+                    },Amber,false);
                     ColorSmallButton("終了（Play解除）",()=>PlayModeMotionCheck.StopPlayMode(),Danger,false);
+                }
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    float ts=EditorGUILayout.Slider("回転速度",PlayModeMotionCheck.TurnSpeed,5f,180f);
+                    if(Mathf.Abs(ts-PlayModeMotionCheck.TurnSpeed)>0.1f)PlayModeMotionCheck.TurnSpeed=ts;
+                    if(GUILayout.Button("標準",GUILayout.Width(42)))PlayModeMotionCheck.TurnSpeed=35f;
                 }
             }
         }
@@ -271,10 +364,6 @@ namespace MeroTools.ProjectManager
                     DrawOverrideClipField("しゃがみ歩き",TestMotionPreset.CrouchWalk);
                 }
             }
-            Space();
-            LightingPreviewBar();
-            Space();
-            PostProcessPreviewBar();
         }
 
         void DrawOverrideClipField(string label,TestMotionPreset preset)
@@ -353,7 +442,7 @@ namespace MeroTools.ProjectManager
         {
             using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                SectionHeader("ポストプロセス確認（Bloom）",Purple);
+                SectionHeader("Bloom確認（白飛び・発光チェック）",Purple);
                 Small("白飛び・発光しすぎをワールドへ行く前に確認できます。");
                 if(!PostProcessPreview.IsInstalled())
                 {

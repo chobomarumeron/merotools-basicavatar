@@ -564,7 +564,7 @@ namespace MeroTools.ProjectManager
         void Settings()
         {
             H("環境");
-            Small("MeroTools BasicAvatar & Project Manager  2.0.0-beta.2　（Alt + 1～4 でタブ移動）");
+            Small("MeroTools BasicAvatar & Project Manager  2.0.0　（Alt + 1～4 でタブ移動）");
             P("Unity "+Application.unityVersion+"　対象 "+EditorUserBuildSettings.activeBuildTarget);
             P(Gate.Avatar!=null?"VRChat Avatars SDKを検出":"SDKなし。診断の一部のみ利用可能です。");
             H("自動保存");

@@ -239,7 +239,29 @@ namespace MeroTools.ProjectManager
                 }
             }
 
-            // D. マテリアルだけ元に戻す（キャッシュ利用）
+            // D. 超激熱（遊び機能：最小UI）
+            Space();
+            using(new EditorGUILayout.HorizontalScope())
+            {
+                var selObj=Selection.activeGameObject;
+                using(new EditorGUI.DisabledScope(!selObj))
+                    RainbowButton("✦ 超激熱",()=>{
+                        string msg=MaterialStudio.ApplyRainbowEmission(targetRoot,selObj);
+                        unusedMatCountCache=null;InvalidateUndoCache();
+                        Notice(msg);
+                    });
+                var snapsCheck=GetCachedUndoList(targetRoot);
+                int matCnt=snapsCheck.Count(s=>SetupUndo.MatchesCategory(s,SetupUndoCategory.Material));
+                using(new EditorGUI.DisabledScope(matCnt==0))
+                    ColorSmallButton("↺ 戻す",()=>{
+                        queuePlan=null;unusedMatCountCache=null;
+                        string msg=SetupUndo.Restore(targetRoot,SetupUndoCategory.Material,false);
+                        InvalidateUndoCache();
+                        Notice(msg);
+                    },Amber,false);
+            }
+
+            // E. マテリアルだけ元に戻す（キャッシュ利用）
             var snaps=GetCachedUndoList(targetRoot);
             int matCount=snaps.Count(s=>SetupUndo.MatchesCategory(s,SetupUndoCategory.Material));
             if(matCount>0)

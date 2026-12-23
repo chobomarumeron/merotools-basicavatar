@@ -300,6 +300,7 @@ namespace MeroTools.ProjectManager
 
             TextureBudgetQuickUI(targetRoot);
             BlendshapeSyncAutoUI(targetRoot);
+            DrawCompanionToolsCard(compactOnlyWhenMissing:true);
 
             if(basicLog.Count>0)
             {

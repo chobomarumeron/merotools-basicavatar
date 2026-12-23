@@ -470,5 +470,107 @@ namespace MeroTools.ProjectManager
             }
             return $"このツールで作成した未使用マテリアル {deleted} 件を一括削除しました（使用中のマテリアルは保持しています）。";
         }
+
+        static Texture2D EnsureRainbowTexture(string folder)
+        {
+            EnsureAssetFolder(folder);
+            string assetPath=folder.TrimEnd('/')+"/MeroPM_RainbowGrad.png";
+            var existing=AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+            if(existing)return existing;
+
+            const int w=256, h=16;
+            var tex=new Texture2D(w,h,TextureFormat.RGBA32,false);
+            try
+            {
+                var cols=new Color[w*h];
+                for(int x=0;x<w;x++)
+                {
+                    Color c=Color.HSVToRGB((float)x/w,1f,1f);
+                    for(int y=0;y<h;y++)cols[y*w+x]=c;
+                }
+                tex.SetPixels(cols);
+                tex.Apply();
+                File.WriteAllBytes(Store.Asset(assetPath),tex.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+            AssetDatabase.ImportAsset(assetPath,ImportAssetOptions.ForceSynchronousImport);
+            if(AssetImporter.GetAtPath(assetPath) is TextureImporter ti)
+            {
+                ti.wrapMode=TextureWrapMode.Repeat;
+                ti.filterMode=FilterMode.Bilinear;
+                ti.sRGBTexture=true;
+                ti.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+        }
+
+        internal static string ApplyRainbowEmission(GameObject avatarRoot,GameObject targetObj)
+        {
+            Gate.Need(avatarRoot!=null,"アバターを選択してください。");
+            Gate.Need(targetObj!=null,"Hierarchyで対象オブジェクトを選択してください。");
+            var renderers=targetObj.GetComponentsInChildren<Renderer>(true)
+                .Where(r=>r is SkinnedMeshRenderer || r is MeshRenderer).ToArray();
+            Gate.Need(renderers.Length>0,"選択中のオブジェクト配下にメッシュが見つかりません。");
+
+            string folder=ResolveMaterialFolder(avatarRoot);
+            var rainbowTex=EnsureRainbowTexture(folder);
+            Gate.Need(rainbowTex!=null,"虹テクスチャの生成に失敗しました。");
+
+            var snap=SetupUndo.CaptureMaterials(avatarRoot,"超激熱 ("+targetObj.name+")",renderers);
+
+            var cloneMap=new Dictionary<Material,Material>();
+            int changedSlots=0;
+            foreach(var r in renderers)
+            {
+                if(!r)continue;
+                var mats=r.sharedMaterials;
+                bool dirty=false;
+                for(int i=0;i<mats.Length;i++)
+                {
+                    var m=mats[i];
+                    if(!IsLilToon(m))continue;
+                    bool isNew=!cloneMap.ContainsKey(m);
+                    var cloned=CloneMaterialIntoFolder(m,folder,cloneMap);
+                    if(!cloned)continue;
+                    if(isNew)
+                    {
+                        if(cloned.HasProperty("_UseEmission"))cloned.SetFloat("_UseEmission",1f);
+                        if(cloned.HasProperty("_EmissionMap"))
+                        {
+                            cloned.SetTexture("_EmissionMap",rainbowTex);
+                            cloned.SetTextureScale("_EmissionMap",new Vector2(1.5f,1.5f));
+                        }
+                        if(cloned.HasProperty("_EmissionColor"))cloned.SetColor("_EmissionColor",new Color(1.8f,1.8f,1.8f,1f));
+                        if(cloned.HasProperty("_EmissionBlend"))cloned.SetFloat("_EmissionBlend",0.92f);
+                        if(cloned.HasProperty("_EmissionBlendMode"))cloned.SetFloat("_EmissionBlendMode",0f);
+                        if(cloned.HasProperty("_EmissionMainStrength"))cloned.SetFloat("_EmissionMainStrength",0f);
+                        if(cloned.HasProperty("_EmissionUseGrad"))cloned.SetFloat("_EmissionUseGrad",0f);
+                        if(cloned.HasProperty("_EmissionMap_ScrollRotate"))cloned.SetVector("_EmissionMap_ScrollRotate",new Vector4(0.85f,0.2f,0f,0f));
+                        EditorUtility.SetDirty(cloned);
+                    }
+                    mats[i]=cloned;
+                    dirty=true;
+                    changedSlots++;
+                }
+                if(dirty)
+                {
+                    Undo.RecordObject(r,"MeroTools Rainbow Emission");
+                    r.sharedMaterials=mats;
+                    EditorUtility.SetDirty(r);
+                }
+            }
+            AssetDatabase.SaveAssets();
+            if(changedSlots>0)
+            {
+                SetupUndo.Push(avatarRoot,snap);
+                if(avatarRoot.scene.IsValid())EditorSceneManager.MarkSceneDirty(avatarRoot.scene);
+            }
+            return changedSlots>0
+                ? $"超激熱化しました！（{targetObj.name} / {changedSlots} 枠）"
+                : "選択中のオブジェクト配下に lilToon マテリアルが見つかりませんでした。";
+        }
     }
 }

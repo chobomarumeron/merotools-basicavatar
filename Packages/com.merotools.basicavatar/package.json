@@ -1,7 +1,7 @@
 {
   "name": "com.merotools.basicavatar",
   "displayName": "MeroTools BasicAvatar & Project Manager",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "unity": "2022.3",
   "description": "VRChatアバター改変の基本セットアップ（Anchor / MA MeshSettings / AAO / VRCFury / Texture Budget / MA Floor Adjuster）に加え、専用シーン管理・マテリアル調整・揺れもの制御・診断・Play試着チェックを統合した MeroTools Project Manager パッケージ。",
   "keywords": [

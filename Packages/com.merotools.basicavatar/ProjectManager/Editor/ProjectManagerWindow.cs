@@ -33,10 +33,28 @@ namespace MeroTools.ProjectManager
         [NonSerialized] MessageType messageType;
         [NonSerialized] GUIStyle heading,wrap,tiny;
 
+        [InitializeOnLoadMethod]
+        static void AutoDockOnFirstInstall()
+        {
+            if(Application.isBatchMode)return;
+            string key="MeroTools.PM.FirstDock."+Hash128.Compute(Application.dataPath);
+            if(EditorPrefs.GetBool(key,false))return;
+            EditorApplication.delayCall+=()=>
+            {
+                if(Application.isBatchMode || EditorApplication.isCompiling)return;
+                EditorPrefs.SetBool(key,true);
+                if(Resources.FindObjectsOfTypeAll<ProjectManagerWindow>().Length==0)
+                    ShowManager();
+            };
+        }
+
         [MenuItem(Menu,false,2100)]
         public static void ShowManager()
         {
-            var window=GetWindow<ProjectManagerWindow>();
+            var inspectorType=typeof(Editor).Assembly.GetType("UnityEditor.InspectorWindow");
+            var window=inspectorType!=null
+                ? GetWindow<ProjectManagerWindow>("Project Manager",true,inspectorType)
+                : GetWindow<ProjectManagerWindow>("Project Manager");
             window.titleContent=new GUIContent("Project Manager");
             window.minSize=new Vector2(295,260);
             window.Show();
@@ -53,7 +71,7 @@ namespace MeroTools.ProjectManager
         }
 
         void OnHierarchyChange(){ stale=true; InvalidateAvatarUiCaches(); }
-        void OnProjectChange(){ stale=true; InvalidateTransferScan(); }
+        void OnProjectChange(){ stale=true; InvalidateTransferScan(); InvalidateCompanionCache(); }
         void OnSelectionChange(){ if(selected>=0 && selected<Tabs.Length && (Tabs[selected]=="アバター編集" || Tabs[selected]=="診断"))Repaint(); }
 
         internal void Perform(Action work)
@@ -332,6 +350,53 @@ namespace MeroTools.ProjectManager
         {
             if(TileColored(title,CompactHeight,solid?main:nav,color,solid))Later(work);
         }
+        void RainbowButton(string title,Action work)
+        {
+            Rect box=GUILayoutUtility.GetRect(1,10000,CompactHeight+4,CompactHeight+4,GUILayout.ExpandWidth(true));
+            var r=new Rect(box.x+2,box.y+2,Mathf.Max(0,box.width-4),CompactHeight);
+            int id=GUIUtility.GetControlID(FocusType.Keyboard,r);
+            var ev=Event.current;
+            bool hover=r.Contains(ev.mousePosition);
+            switch(ev.GetTypeForControl(id))
+            {
+                case EventType.MouseDown:
+                    if(GUI.enabled && hover && ev.button==0 && GUIUtility.hotControl==0)
+                    { GUIUtility.hotControl=GUIUtility.keyboardControl=id; ev.Use(); Repaint(); }
+                    break;
+                case EventType.MouseUp:
+                    if(GUIUtility.hotControl==id && ev.button==0)
+                    {
+                        GUIUtility.hotControl=0; ev.Use(); Repaint();
+                        if(GUI.enabled && hover)Later(work);
+                    }
+                    break;
+                case EventType.Repaint:
+                    bool held=GUIUtility.hotControl==id;
+                    var drawR=held?new Rect(r.x,r.y+1,r.width,r.height):r;
+                    if(!held && GUI.enabled)
+                        Rounded(new Rect(r.x+1,r.y+2,r.width-1,r.height),new Color(0f,0f,0f,0.45f));
+                    if(GUI.enabled && hover)
+                        Rounded(new Rect(drawR.x-1,drawR.y-1,drawR.width+2,drawR.height+2),Color.white);
+                    const int slices=24;
+                    float sw=drawR.width/slices;
+                    for(int i=0;i<slices;i++)
+                    {
+                        Color c=Color.HSVToRGB((float)i/slices,GUI.enabled?0.95f:0.35f,GUI.enabled?(hover?1f:0.92f):0.45f);
+                        EditorGUI.DrawRect(new Rect(drawR.x+i*sw,drawR.y,sw+0.9f,drawR.height),c);
+                    }
+                    if(GUI.enabled)
+                        EditorGUI.DrawRect(new Rect(drawR.x+2,drawR.y,Mathf.Max(0,drawR.width-4),2),new Color(1f,1f,1f,0.42f));
+                    if(GUI.enabled)EditorGUIUtility.AddCursorRect(r,MouseCursor.Link);
+                    // Crisp dark drop-shadow + bold white label for max readability on rainbow
+                    var oldCol=GUI.contentColor;
+                    GUI.contentColor=new Color(0f,0f,0f,0.85f);
+                    GUI.Label(new Rect(drawR.x+1,drawR.y+1,drawR.width,drawR.height),title,action);
+                    GUI.contentColor=Color.white;
+                    GUI.Label(drawR,title,action);
+                    GUI.contentColor=oldCol;
+                    break;
+            }
+        }
         void SectionHeader(string title,Color barColor)
         {
             var r=GUILayoutUtility.GetRect(1,22,GUILayout.ExpandWidth(true));
@@ -564,7 +629,7 @@ namespace MeroTools.ProjectManager
         void Settings()
         {
             H("環境");
-            Small("MeroTools BasicAvatar & Project Manager  2.0.0　（Alt + 1～4 でタブ移動）");
+            Small("MeroTools BasicAvatar & Project Manager  2.0.1　（Alt + 1～4 でタブ移動）");
             P("Unity "+Application.unityVersion+"　対象 "+EditorUserBuildSettings.activeBuildTarget);
             P(Gate.Avatar!=null?"VRChat Avatars SDKを検出":"SDKなし。診断の一部のみ利用可能です。");
             H("自動保存");
@@ -574,6 +639,7 @@ namespace MeroTools.ProjectManager
             H("データの保存先");
             P("プロジェクト直下の "+Store.Folder+"/（Assetsの外）。プロジェクトの外へ送信しません。");
             Small("管理情報とバックアップを含むため、公開・共有する前に除外してください。");
+            DrawCompanionToolsCard(compactOnlyWhenMissing:false);
         }
     }
 }

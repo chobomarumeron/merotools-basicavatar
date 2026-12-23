@@ -1,76 +1,81 @@
-# VPM Package Template
+# MeroTools BasicAvatar & Project Manager
 
-Starter for making Packages, including automation for building and publishing them.
+VRChat アバター改変の「シーン管理・基本セットアップ・マテリアル調整・揺れもの制御・診断・Play試着チェック」を 1 つのウィンドウにまとめた Unity 2022.3 LTS 用エディタ拡張です。
 
-Once you're all set up, you'll be able to push changes to this repository and have .zip and .unitypackage versions automatically generated, and a listing made which works in the VPM for delivering updates for this package. If you want to make a listing with a variety of packages, check out our [template-package-listing](https://github.com/vrchat-community/template-package-listing) repo.
+> **VCC（VRChat Creator Companion / ALCOM）対応**  
+> リポジトリページ：https://chobomarumeron.github.io/merotools-basicavatar/
 
-## ▶ Getting Started
+---
 
-* Press [![Use This Template](https://user-images.githubusercontent.com/737888/185467681-e5fdb099-d99f-454b-8d9e-0760e5a6e588.png)](https://github.com/vrchat-community/template-package/generate)
-to start a new GitHub project based on this template.
-  * Choose a fitting repository name and description.
-  * Set the visibility to 'Public'. You can also choose 'Private' and change it later.
-  * You don't need to select 'Include all branches.'
-* Clone this repository locally using Git.
-  * If you're unfamiliar with Git and GitHub, [visit GitHub's documentation](https://docs.github.com/en/get-started/quickstart/git-and-github-learning-resources) to learn more.
-* Add the folder to Unity Hub and open it as a Unity Project.
-* After opening the project, wait while the VPM resolver is downloaded and added to your project.
-  * This gives you access to the VPM Package Maker and Package Resolver tools.
+## 導入方法（VCC）
 
-## 🚇 Migrating Assets Package
-Full details at [Converting Assets to a VPM Package](https://vcc.docs.vrchat.com/guides/convert-unitypackage)
+1. [VCC リポジトリページ](https://chobomarumeron.github.io/merotools-basicavatar/) を開き、**「Add to VCC」** をクリックしてリポジトリを追加します（初回のみ）。
+2. VCC で対象プロジェクトの **Manage Project** を開きます。
+3. **`MeroTools BasicAvatar & Project Manager`** を追加（`+`）します。
+   - 必須の VRChat Avatars SDK / NDMF / LAC（Avatar Compressor）は自動で解決されます。
+   - ※LAC（Avatar Compressor）のリポジトリが VCC に未登録の場合は追加してください。
+4. Unity を開き、上部メニュー **`MeroTools ＞ Project Manager`** から起動します（`Alt + 1〜4` でタブ切替）。
 
-## ✏️ Working on Your Package
+---
 
-* Delete the "Packages/com.vrchat.demo-template" directory or reuse it for your own package.
-  * If you reuse the package, don't forget to rename it and add generated meta files to your repository!
-* Update the `.gitignore` file in the "Packages" directory to include your package.
-  * For example, change `!com.vrchat.demo-template` to `!com.username.package-name`.
-  * `.gitignore` files normally *exclude* the contents of your "Packages" directory. This `.gitignore` in this template show how to *include* the demo package. You can easily change this out for your own package name.
-* Open the Unity project and work on your package's files in your favorite code editor.
-* When you're ready, commit and push your changes.
-* Once you've set up the automation as described below, you can easily publish new versions.
+## できること（4つのタブ）
 
-## 🤖 Setting up the Automation
+### 1. Scene（シーン管理・引き継ぎ・整理・軽量化）
+- **専用シーン切り出し**：複数アバターが入ったシーンから、選んだアバター 1 体だけの軽量な専用シーンを作成（元シーンは変更しません）。
+- **顔写真付きシーン一覧＆自動保存切替**：未保存の変更を自動保存しながらワンクリックでシーン切替。ライト／GestureManager の追加・削除、複製アバターの FaceEmo 独立編集にも対応。
+- **引き継ぎパック書き出し／読み込み**：スクリプト・ツール類を自動除外し、フォルダ別容量チェックリスト＆衝突防止の新シーン書き出しで `.unitypackage` を作成。別プロジェクトの Project Manager から顔写真・タグ・除外設定ごとそのまま引き継げます。
+- **整理・軽量化**：一時的な軽量モード、シェーダー事前準備、アセット整理（大容量・重複・未使用候補の調査、安全な一時退避／復元、完全削除）、バックアップと復旧。
 
-Create a repository variable with the name and value described below.
-For details on how to create repository variables, see [Creating Configuration Variables for a Repository](https://docs.github.com/en/actions/learn-github-actions/variables#creating-configuration-variables-for-a-repository).
-Make sure you are creating a **repository variable**, and not a **repository secret**.
+### 2. アバター編集（セットアップ・マテリアル・揺れもの）
+- **セットアップ（一括導入／削除）**：
+  - `Anchor Object` 作成（Hips 基準）
+  - `MA MeshSettings`（ルート＋配下同期）
+  - `AAO Trace And Optimize`
+  - `VRCFury Fix Write Defaults (Auto)`
+  - `テクスチャ圧縮（Texture Budget / LAC）`：目標容量 (MB) 指定、オブジェクト D&D ピッカーでテクスチャごとに「自動 / 圧縮しない(保護) / 2048 / 1024 / 512 / 256」を設定可能
+  - `MA Floor Adjuster`（床・視点調整）
+  - `MA Blendshape Sync` 自動スキャン＆一括追加
+- **マテリアル（元アセット非破壊・専用フォルダへ複製して調整）**：
+  - **明るさ統一**（基準パーツのライティングを髪・衣装へ統一）
+  - **アウトライン統一**（メイン画像をなじませた自然な輪郭線設定）
+  - **レンダーキューチェック**（前髪透過を壊さない描画順の自動分析）
+  - **除外オブジェクト記憶**（配下パーツもまとめて除外・アバターごとに自動保存）
+  - **複製マテリアル削除**（使われなくなった複製 `.mat` だけを一括掃除）
+- **揺れもの（PhysBone）**：
+  - Scene / Hierarchy で選んだパーツに紐づく PhysBone を削除せず ON/OFF
+  - 着替えアニメーションで使われる衣装を自動保護しつつ、未使用の非表示 PhysBone を安全に整理
 
-* `PACKAGE_NAME`: the name of your package, like `com.vrchat.demo-template`.
+### 3. 診断（エラー出力・計測・事故防止・元に戻す）
+- **Console エラー出力**：コンパイルエラーや実行時エラーをワンクリックでクリップボードコピー／テキストファイル保存。
+- **アップロード前計測**：かんたん計測（高速）＆ビルド後計測（AAO・圧縮反映）で PC ランク・ポリゴン数・揺れもの・テクスチャ容量を確認。
+- **事故防止チェック**：未使用 PB・描画順ズレ・未同期シェイプキーを検出してワンクリック修正。
+- **元に戻す**：マテリアルのみ／揺れもののみ／履歴ごとの個別復元に対応。
 
-Finally, go to the "Settings" page for your repo, then choose "Pages", and look for the heading "Build and deployment". Change the "Source" dropdown from "Deploy from a branch" to "GitHub Actions".
+### 4. チェックツール（Play試着・照明・Bloom）
+- **Playモード試着（GestureManager連携）**：
+  - VRChat と同じ円形 EX メニュー、左右ハンドジェスチャー
+  - 連続歩行・走り・しゃがみ・しゃがみ歩き・伏せ・座り・ジャンプ着地・独自スクワット・体ひねり体操・AFK・Tポーズ＋動きスピード調整
+  - 360°回転（正面に戻すボタン・回転速度スライダー付き）
+- **Play高速化オプション＆起動内訳タイマー**：
+  - `Play中のテクスチャ圧縮をスキップ`（アップロード時は通常通り圧縮）
+  - `高速Play（Domain Reloadスキップ）`（Scene Reload は維持）
+  - Play 起動時間の内訳表示＆**VRC性能・容量（VRAM・ダウンロード目安・ランク）の実測表示**
+- **ワールド照明プレビュー＆Bloom確認**：暗いワールド・ネオン・逆光・前髪の落ち影・Bloom の白飛びを事前確認。
 
-That's it!
-Some other notes:
-* We highly recommend you keep the existing folder structure of this template.
-  * The root of the project should be a Unity project.
-  * Your packages should be in the "Packages" directory.
-  * If you deviate from this folder structure, you'll need to update the paths that assume your package is in the "Packages" directory on lines 24, 38, 41 and 57.
-* If you want to store and generate your web files in a folder other than "Website" in the root, you can change the `listPublicDirectory` item [here in build-listing.yml](.github/workflows/build-listing.yml#L17).
+---
 
-## 🎉 Publishing a Release
+## 対応・連携ツール
 
-You can make a release by running the [Build Release](.github/workflows/release.yml) action. The version specified in your `package.json` file will be used to define the version of the release.
+### 必須（VCCで自動導入）
+- VRChat Avatars SDK (`>= 3.10.6`)
+- NDMF (`>= 1.15.1`)
+- LAC: Avatar Compressor (`0.9.0`)
 
-## 📃 Rebuilding the Listing
+### 任意（導入済みのものだけ自動で連携・未導入でも動作）
+- Modular Avatar / AAO: Avatar Optimizer / VRCFury / Gesture Manager / lilToon / FaceEmo / Unity Post Processing
 
-Whenever you make a change to a release - manually publishing it, or manually creating, editing or deleting a release, the [Build Repo Listing](.github/workflows/build-listing.yml) action will make a new index of all the releases available, and publish them as a website hosted fore free on [GitHub Pages](https://pages.github.com/). This listing can be used by the VPM to keep your package up to date, and the generated index page can serve as a simple landing page with info for your package. The URL for your package will be in the format `https://username.github.io/repo-name`.
+---
 
-## 🏠 Customizing the Landing Page (Optional)
+## ライセンス
 
-The action which rebuilds the listing also publishes a landing page. The source for this page is in `Website/index.html`. The automation system uses [Scriban](https://github.com/scriban/scriban) to fill in the objects like `{{ this }}` with information from the latest release's manifest, so it will stay up-to-date with the name, id and description that you provide there. You are welcome to modify this page however you want - just use the existing `{{ template.objects }}` to fill in that info wherever you like. The entire contents of your "Website" folder are published to your GitHub Page each time.
-
-## 💻 Technical Stuff
-
-You are welcome to make your own changes to the automation process to make it fit your needs, and you can create Pull Requests if you have some changes you think we should adopt. Here's some more info on the included automation:
-
-### Build Release Action
-[release.yml](/.github/workflows/release.yml)
-
-This is a composite action combining a variety of existing GitHub Actions and some shell commands to create both a .zip of your Package and a .unitypackage. It creates a release which is named for the `version` in the `package.json` file found in your target Package, and publishes the zip, the unitypackage and the package.json file to this release.
-
-### Build Repo Listing
-[build-listing.yml](.github/workflows/build-listing.yml)
-
-This is a composite action which builds a vpm-compatible [Repo Listing](https://vcc.docs.vrchat.com/vpm/repos) based on the releases you've created. In order to find all your releases and combine them into a listing, it checks out [another repository](https://github.com/vrchat-community/package-list-action) which has a [Nuke](https://nuke.build/) project which includes the VPM core lib to have access to its types and methods. This project will be expanded to include more functionality in the future - for now, the action just calls its `BuildRepoListing` target.
+MIT License — Copyright (c) 2026 めろんちょぼまる

@@ -1,35 +1,25 @@
-# MeroTools BasicAvatar
+# MeroTools BasicAvatar & Project Manager
 
-VRChat アバターの基本セットアップを、チェックで選んで一括実行・一括削除する Unity エディタ拡張です。
-Unity 2022.3 LTS 対応。
+VRChat アバター改変のシーン管理・基本セットアップ・マテリアル調整・揺れもの制御・診断・Play試着チェックを統合した Unity 2022.3 LTS エディタ拡張です。
 
-## できること
+## 起動方法
 
-| 項目 | 内容 |
-|---|---|
-| Anchor Object | 指定ボーン(基本 Hips)と同じ位置・回転の空オブジェクトを作成 |
-| MA MeshSettings | Anchor Override / Bounds を「設定」にして Anchor Object を指定。配下の MeshSettings もルートに同期 |
-| AAO Trace And Optimize | ルートに追加 |
-| VRCFury Fix Write Defaults | Auto モードで追加 |
-| LAC TextureCompressor | High Quality プリセットで追加 |
-| MA Floor Adjuster | 「床の位置に調整してね」オブジェクトに追加 (**靴底の高さに手で合わせてください**) |
+Unity 上部メニュー **`MeroTools ＞ Project Manager`** から起動します（`Alt + 1〜4` でタブ切替）。
 
-導入していないツールの項目は、警告を出してスキップします。
+※従来の単独ウィンドウ `Tools ＞ MeroTools ＞ BasicAvatar Setup` も互換のため利用できます。
 
-## 必要なツール (使う項目だけ)
+## 主な機能
 
-- Modular Avatar (Floor Adjuster は 1.17.0 以上): https://modular-avatar.nadena.dev/ja
-- AAO: Avatar Optimizer: https://vpm.anatawa12.com/avatar-optimizer/ja/
-- VRCFury: https://vrcfury.com/download
-- LAC: Avatar Compressor: https://github.com/Limitex/avatar-compressor
+- **Scene**：アバター専用シーン切り出し、顔写真付き一覧・自動保存切替、FaceEmo 独立編集、引き継ぎパック書き出し／読み込み、軽量モード、アセット整理（一時退避／復元・完全削除）
+- **アバター編集**：基本セットアップ一括導入／削除、Texture Budget オブジェクト D&D ピッカー（保護・指定解像度固定）、MA Blendshape Sync 自動追加、マテリアル調整（明るさ統一・アウトライン統一・レンダーキューチェック・除外記憶・複製マテリアル削除）、PhysBone 選択制御＆未使用整理
+- **診断**：Console エラーコピー／保存、アップロード前＆ビルド後計測、事故防止チェック、カテゴリ別／履歴別の元に戻す
+- **チェックツール**：Play 試着（円形 EX メニュー・ハンドジェスチャー・各種モーション・360°回転＆正面リセット＆速度調整）、Play 高速化オプション＆起動内訳タイマー、VRC 性能・容量実測、ワールド照明＆Bloom 確認
 
-## 使い方
+## 必須・連携ツール
 
-1. メニュー `Tools > MeroTools > BasicAvatar Setup` を開く (Hierarchy 右クリック `MeroTools > Apply BasicAvatar Setup` でも可)
-2. アバターを選び、必要ならアンカーボーンを変更
-3. 実行したい項目にチェックを入れて「セットアップ実行」
-4. 外したいときは、チェックを入れて「チェックした項目をアバターから削除」 (Ctrl+Z で戻せます)
+- **必須（VCC自動導入）**：VRChat Avatars SDK (`>= 3.10.6`), NDMF (`>= 1.15.1`), LAC (`0.9.0`)
+- **任意連携（未導入でもエラーなく動作）**：Modular Avatar, AAO: Avatar Optimizer, VRCFury, Gesture Manager, lilToon, FaceEmo, Unity Post Processing
 
 ## ライセンス
 
-MIT
+MIT License — Copyright (c) 2026 めろんちょぼまる

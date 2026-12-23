@@ -1,18 +1,24 @@
 {
   "name": "com.merotools.basicavatar",
-  "displayName": "MeroTools BasicAvatar",
-  "version": "1.0.1",
+  "displayName": "MeroTools BasicAvatar & Project Manager",
+  "version": "2.0.0-beta.1",
   "unity": "2022.3",
-  "description": "VRChatアバターの基本セットアップ(Anchor Object / MA MeshSettings / AAO / VRCFury Fix Write Defaults / LAC / MA Floor Adjuster)をチェックで選んで一括実行・一括削除するエディタ拡張。",
+  "description": "VRChatアバター改変の基本セットアップ（Anchor / MA MeshSettings / AAO / VRCFury / Texture Budget / MA Floor Adjuster）に加え、専用シーン管理・マテリアル調整・揺れもの制御・診断・Play試着チェックを統合した MeroTools Project Manager パッケージ。",
   "keywords": [
     "vrchat",
     "avatar",
     "modular-avatar",
-    "setup"
+    "setup",
+    "project-manager"
   ],
   "author": {
     "name": "めろんちょぼまる",
     "url": "https://github.com/chobomarumeron"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "vpmDependencies": {
+    "com.vrchat.avatars": ">=3.10.6",
+    "nadena.dev.ndmf": ">=1.15.1",
+    "dev.limitex.avatar-compressor": "0.9.0"
+  }
 }

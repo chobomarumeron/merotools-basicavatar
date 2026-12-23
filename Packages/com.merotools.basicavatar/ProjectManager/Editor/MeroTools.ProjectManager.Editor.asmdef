@@ -1,0 +1,12 @@
+{
+  "name": "MeroTools.ProjectManager.Editor",
+  "rootNamespace": "MeroTools.ProjectManager",
+  "includePlatforms": [
+    "Editor"
+  ],
+  "references": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [],
+  "autoReferenced": true
+}

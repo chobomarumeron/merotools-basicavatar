@@ -1,0 +1,12 @@
+{
+  "autoReferenced": true,
+  "includePlatforms": [
+    "Editor"
+  ],
+  "references": [
+    "MeroTools.TextureBudget",
+    "nadena.dev.ndmf",
+    "nadena.dev.ndmf.runtime"
+  ],
+  "name": "MeroTools.TextureBudget.Editor"
+}

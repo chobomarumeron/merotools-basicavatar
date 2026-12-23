@@ -21,6 +21,7 @@ namespace MeroTools.ProjectManager
         internal Transform rootBone;
         internal string displayName;
         internal bool isEnabled;
+        internal bool isSwitchGroup;
         internal PbUsageKind usage;
         internal readonly List<Renderer> visibleMeshes=new List<Renderer>();
         internal readonly List<Renderer> animatedHiddenMeshes=new List<Renderer>();
@@ -159,9 +160,9 @@ namespace MeroTools.ProjectManager
             return animatedPaths;
         }
 
-        static bool IsAnimatedOn(Transform root,Renderer renderer,HashSet<string> animatedPaths)
+        static bool IsAnimatedOn(Transform root,Transform target,HashSet<string> animatedPaths)
         {
-            for(var t=renderer.transform;t && t!=root;t=t.parent)
+            for(var t=target;t && t!=root;t=t.parent)
             {
                 string rel=AnimationUtility.CalculateTransformPath(t,root);
                 if(animatedPaths.Contains(rel))return true;
@@ -184,15 +185,30 @@ namespace MeroTools.ProjectManager
                 .Where(r=>r is SkinnedMeshRenderer || r is MeshRenderer).ToArray();
             var rendererBones=renderers.ToDictionary(r=>r,WeightedBones);
 
+            var pbData=new List<(Behaviour pb,HashSet<Transform> bones,Transform rootBone)>(pbs.Length);
+            var rootBoneCounts=new Dictionary<Transform,int>();
             foreach(var pb in pbs)
             {
                 var bones=CollectPbBones(pb,out var rootBone);
+                pbData.Add((pb,bones,rootBone));
+                if(rootBone)
+                {
+                    rootBoneCounts.TryGetValue(rootBone,out int c);
+                    rootBoneCounts[rootBone]=c+1;
+                }
+            }
+
+            foreach(var (pb,bones,rootBone) in pbData)
+            {
+                bool isSwitch=rootBone && rootBoneCounts.TryGetValue(rootBone,out int rc) && rc>1;
+                bool pbAnimated=IsAnimatedOn(avatarRoot.transform,pb.transform,animatedPaths);
                 var info=new PhysBoneInfo
                 {
                     component=pb,
                     rootBone=rootBone,
                     displayName=rootBone?rootBone.name:pb.gameObject.name,
-                    isEnabled=pb.enabled
+                    isEnabled=pb.enabled,
+                    isSwitchGroup=isSwitch
                 };
 
                 foreach(var r in renderers)
@@ -200,11 +216,12 @@ namespace MeroTools.ProjectManager
                     if(!rendererBones[r].Overlaps(bones))continue;
                     bool visible=r.gameObject.activeInHierarchy && r.enabled;
                     if(visible)info.visibleMeshes.Add(r);
-                    else if(IsAnimatedOn(avatarRoot.transform,r,animatedPaths))info.animatedHiddenMeshes.Add(r);
+                    else if(IsAnimatedOn(avatarRoot.transform,r.transform,animatedPaths))info.animatedHiddenMeshes.Add(r);
                     else info.unusedHiddenMeshes.Add(r);
                 }
 
-                if(info.visibleMeshes.Count>0)info.usage=PbUsageKind.ActiveInUse;
+                if(pbAnimated || isSwitch)info.usage=PbUsageKind.ProtectedByAnimation;
+                else if(info.visibleMeshes.Count>0)info.usage=PbUsageKind.ActiveInUse;
                 else if(info.animatedHiddenMeshes.Count>0)info.usage=PbUsageKind.ProtectedByAnimation;
                 else if(info.unusedHiddenMeshes.Count>0)info.usage=PbUsageKind.UnusedHidden;
                 else info.usage=PbUsageKind.NoMeshGimmick;
@@ -251,13 +268,11 @@ namespace MeroTools.ProjectManager
 
         internal static string AutoSyncHiddenPhysBones(GameObject avatarRoot,List<PhysBoneInfo> all)
         {
-            var toDisable=all.Where(x=>x.usage==PbUsageKind.UnusedHidden && x.isEnabled).Select(x=>x.component).ToList();
-            var toEnable=all.Where(x=>(x.usage==PbUsageKind.ActiveInUse || x.usage==PbUsageKind.ProtectedByAnimation) && !x.isEnabled)
-                .Select(x=>x.component).ToList();
-            var combined=toDisable.Concat(toEnable).Distinct().ToList();
-            if(combined.Count==0)return "変更が必要な揺れものはありませんでした（着替えアニメ用PBは自動保護済み）。";
+            // Never auto-enable PhysBones that are intentionally OFF (e.g. breast size variants, tongue PB, user-disabled).
+            var toDisable=all.Where(x=>x.usage==PbUsageKind.UnusedHidden && x.isEnabled).Select(x=>x.component).Distinct().ToList();
+            if(toDisable.Count==0)return "停止できる未使用の揺れものはありませんでした（アニメ制御・切替用・手動OFFのPBは保護済み）。";
 
-            var snap=SetupUndo.CapturePhysBones(avatarRoot,"揺れものの自動整理",combined);
+            var snap=SetupUndo.CapturePhysBones(avatarRoot,"揺れものの自動整理",toDisable);
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName("MeroTools Auto Sync PhysBones");
             int group=Undo.GetCurrentGroup();
@@ -270,18 +285,11 @@ namespace MeroTools.ProjectManager
                     if(PrefabUtility.IsPartOfPrefabInstance(pb))PrefabUtility.RecordPrefabInstancePropertyModifications(pb);
                     EditorUtility.SetDirty(pb);
                 }
-                foreach(var pb in toEnable)
-                {
-                    Undo.RecordObject(pb,"Enable Used PhysBone");
-                    pb.enabled=true;
-                    if(PrefabUtility.IsPartOfPrefabInstance(pb))PrefabUtility.RecordPrefabInstancePropertyModifications(pb);
-                    EditorUtility.SetDirty(pb);
-                }
             }
             finally { Undo.CollapseUndoOperations(group); }
             SetupUndo.Push(avatarRoot,snap);
             if(avatarRoot.scene.IsValid())EditorSceneManager.MarkSceneDirty(avatarRoot.scene);
-            return $"揺れものを自動整理しました（未使用を停止 {toDisable.Count} 件・使用中を再開 {toEnable.Count} 件）。";
+            return $"未使用の揺れものを停止しました（{toDisable.Count} 件／OFFのPBは自動ONしません）。";
         }
     }
 }

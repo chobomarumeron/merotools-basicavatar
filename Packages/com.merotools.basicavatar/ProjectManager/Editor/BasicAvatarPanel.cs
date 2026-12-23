@@ -219,7 +219,7 @@ namespace MeroTools.ProjectManager
         {
             var root=EnsureActiveAvatarPicker();
 
-            finishSubTab=Mathf.Clamp(finishSubTab,0,3);
+            finishSubTab=Mathf.Clamp(finishSubTab,0,4);
             using(new EditorGUILayout.HorizontalScope())
             {
                 if(TileColored("セットアップ",CompactHeight,nav,Pink,false,finishSubTab==0))finishSubTab=0;
@@ -230,8 +230,15 @@ namespace MeroTools.ProjectManager
             using(new EditorGUILayout.HorizontalScope())
             {
                 if(TileColored("メッシュ削除",CompactHeight,nav,Danger,false,finishSubTab==3))finishSubTab=3;
+                if(TileColored("一括アップロード",CompactHeight,nav,Cyan,false,finishSubTab==4))finishSubTab=4;
             }
             Space();
+
+            if(finishSubTab==4)
+            {
+                FinishBatchUploadSubTab();
+                return;
+            }
 
             if(!root)
             {
